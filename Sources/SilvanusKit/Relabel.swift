@@ -72,8 +72,8 @@ public enum Relabel {
     /// model's last list (`written`) with owners renamed, for a meeting whose files are
     /// `markdown` and `todo` now.
     public static func change(markdown: String, todo: String, written: String, transcript: Transcript,
-                              names: (me: String, them: String)) -> Change {
-        let body = transcript.markdown(me: names.me, them: names.them)
+                              names: (me: String, them: String), speakers: [String: String] = [:]) -> Change {
+        let body = transcript.markdown(me: names.me, them: names.them, speakers: speakers)
         let fresh = body.isEmpty ? "" : body + "\n"
         let renames = renames(old: labels(markdown: markdown, transcript: transcript), new: names)
         let newTodo = Self.todo(todo, renames: renames), newWritten = Self.todo(written, renames: renames)

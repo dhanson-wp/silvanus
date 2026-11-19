@@ -27,7 +27,7 @@ public enum TranscriptLayout {
                               speakers: [String: String] = [:]) -> [Block] {
         var blocks: [Block] = []
         var count = 0
-        for paragraph in paragraphs(t.lines) {
+        for paragraph in paragraphs(t.lines, speakers: speakers) {
             blocks.append(Block(id: blocks.count, side: paragraph.side, speaker: VoiceNames.label(for: paragraph, speakers: speakers, me: me, them: them),
                                 words: paragraph.words, firstWord: count))
             count += paragraph.words.count
@@ -68,8 +68,18 @@ extension TranscriptLayout {
     /// up. A short line from the other side said over a paragraph (`interjection`) waits,
     /// and follows the paragraph once it ends; a short reply between sentences stays put. Lines with no words
     /// are skipped; no word is lost, and each keeps its time.
-    public static func paragraphs(_ lines: [TranscriptLine]) -> [TranscriptLine] {
-        let lines = lines.filter { !$0.words.isEmpty }
+    public static func paragraphs(_ lines: [TranscriptLine], speakers: [String: String] = [:]) -> [TranscriptLine] {
+        // Two voices named the same are one speaker: they take the first key that has the name.
+        var first: [String: String] = [:]
+        for key in speakers.keys.sorted(by: { (VoiceNames.ordinal($0) ?? .max, $0) < (VoiceNames.ordinal($1) ?? .max, $1) }) {
+            if let name = speakers[key], first[name] == nil { first[name] = key }
+        }
+        let lines = lines.filter { !$0.words.isEmpty }.map { line -> TranscriptLine in
+            guard line.side == .them, let key = line.speaker, let name = speakers[key], let one = first[name], one != key else { return line }
+            var same = line
+            same.speaker = one
+            return same
+        }
         // Two voices are two speakers, even on one side.
         func sameVoice(_ a: TranscriptLine, _ b: TranscriptLine) -> Bool { a.side == b.side && a.speaker == b.speaker }
         func joins(_ line: TranscriptLine, _ paragraph: TranscriptLine) -> Bool {

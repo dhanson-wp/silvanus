@@ -37,7 +37,8 @@ enum RelabelCommand {
                   let folder = library.notesURL(for: meeting.id)?.deletingLastPathComponent() else { continue }
             let names = SpeakerNames.resolve(info: meeting.info, defaultMe: me, ownAddresses: own, myName: name)
             let change = Relabel.change(markdown: meeting.transcriptMarkdown, todo: library.readTodo(id: meeting.id) ?? "",
-                                        written: library.readWrittenTodo(id: meeting.id), transcript: transcript, names: names)
+                                        written: library.readWrittenTodo(id: meeting.id), transcript: transcript, names: names,
+                                        speakers: meeting.info.speakers)
             guard !change.isEmpty else { continue }
             changed += 1
             let renamed = change.renames.map { "\"\($0.key)\" → \"\($0.value)\"" }.sorted().joined(separator: ", ")

@@ -64,7 +64,7 @@ public struct Transcript: Codable, Equatable, Sendable {
     /// The `## Transcript` section, one paragraph per turn (`TranscriptLayout.paragraphs`):
     /// `[04:12] **Sam Rivera:** text`. `speakers` names the call voices by key.
     public func markdown(me: String, them: String = "Them", speakers: [String: String] = [:]) -> String {
-        TranscriptLayout.paragraphs(lines).map {
+        TranscriptLayout.paragraphs(lines, speakers: speakers).map {
             "[\(Clock.text($0.start))] **\(VoiceNames.label(for: $0, speakers: speakers, me: me, them: them)):** \($0.text)"
         }.joined(separator: "\n\n")
     }
