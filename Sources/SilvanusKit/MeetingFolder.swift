@@ -18,6 +18,10 @@ public enum MeetingFolder {
     public static let noteTimes = "notes-times.json"
     /// In `audio/`: how many after-call passes failed in a row (a plain number).
     public static let attempts = "attempts"
+    /// What the call app showed during the recording, one reading per line (`CallAppLog`).
+    public static let callApp = "call-app.jsonl"
+    /// The call side's voices: who spoke when, and the names found for them.
+    public static let voices = "voices.json"
 
     /// The top folder under the library root.
     public static let top = "meetings"
