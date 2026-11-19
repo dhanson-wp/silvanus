@@ -312,6 +312,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let code = TranscribeCommand.runIfRequested() { exit(code) }
         if let code = AskCommand.runIfRequested() { exit(code) }
         if let code = RelabelCommand.runIfRequested() { exit(code) }
+        if let code = SpeakersCommand.runIfRequested() { exit(code) }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {

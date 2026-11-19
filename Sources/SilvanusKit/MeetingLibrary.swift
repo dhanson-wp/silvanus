@@ -172,6 +172,55 @@ public final class MeetingLibrary {
         try times.json().write(to: folder.appending(path: MeetingFolder.noteTimes), options: .atomic)
     }
 
+    /// The meeting's `call-app.jsonl`: what the call app showed while recording. Empty when
+    /// there is none; a line that can't be read is skipped.
+    public func readCallAppLog(id: String) -> [CallAppSample] {
+        guard let url = notesURL(for: id)?.deletingLastPathComponent().appending(path: MeetingFolder.callApp),
+              let text = try? String(contentsOf: url, encoding: .utf8) else { return [] }
+        return CallAppLog.parse(text)
+    }
+
+    /// Adds one reading to `call-app.jsonl`, creating the file when needed.
+    public func appendCallApp(_ s: CallAppSample, for id: String) throws {
+        guard let folder = notesURL(for: id)?.deletingLastPathComponent() else { throw NotFound(id: id) }
+        let url = folder.appending(path: MeetingFolder.callApp)
+        let line = Data((CallAppLog.line(s) + "\n").utf8)
+        if fm.fileExists(atPath: url.path) {
+            let handle = try FileHandle(forWritingTo: url)
+            defer { try? handle.close() }
+            try handle.seekToEnd()
+            try handle.write(contentsOf: line)
+        } else {
+            try line.write(to: url, options: .atomic)
+        }
+    }
+
+    /// The meeting's `voices.json` (its call-side voices), or nil when there is none or it can't be read.
+    public func readMeetingVoices(id: String) -> MeetingVoices? {
+        guard let url = notesURL(for: id)?.deletingLastPathComponent().appending(path: MeetingFolder.voices),
+              let data = try? Data(contentsOf: url) else { return nil }
+        return try? VoiceBook.decoder().decode(MeetingVoices.self, from: data)
+    }
+
+    /// Writes only the meeting's `voices.json`, atomically.
+    public func saveMeetingVoices(_ v: MeetingVoices, for id: String) throws {
+        guard let folder = notesURL(for: id)?.deletingLastPathComponent() else { throw NotFound(id: id) }
+        try VoiceBook.encoder().encode(v).write(to: folder.appending(path: MeetingFolder.voices), options: .atomic)
+    }
+
+    /// Everyone Silvanus has been taught: `<root>/voices.json`. Empty when there is none or it can't be read.
+    public func readVoiceBook() -> VoiceBook {
+        guard let data = try? Data(contentsOf: root.appending(path: VoiceBook.file)),
+              let book = try? VoiceBook.decoder().decode(VoiceBook.self, from: data) else { return VoiceBook() }
+        return book
+    }
+
+    /// Writes `<root>/voices.json`, atomically.
+    public func saveVoiceBook(_ book: VoiceBook) throws {
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        try VoiceBook.encoder().encode(book).write(to: root.appending(path: VoiceBook.file), options: .atomic)
+    }
+
     /// How many after-call passes failed in a row for this meeting (`audio/attempts`), 0
     /// when there's no record.
     public func transcriptionAttempts(for id: String) -> Int {

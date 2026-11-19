@@ -369,3 +369,41 @@ private func names(_ folder: URL) -> [String] {
     #expect(library(root).meeting(id: "one") == m)
     #expect(library(root).meeting(id: "missing") == nil)
 }
+
+@Test func callAppLogAppends() throws {
+    let root = tempRoot(); defer { try? FileManager.default.removeItem(at: root) }
+    let folder = try library(root).save(kickoff(id: "one"))
+    let lib = library(root)
+    #expect(lib.readCallAppLog(id: "one").isEmpty)
+    let a = CallAppSample(t: 1, app: "zoom", speaking: ["Priya Shah"], participants: ["Priya Shah", "Sam Rivera"], me: "Sam Rivera")
+    let b = CallAppSample(t: 2.5, app: "zoom", speaking: [], participants: ["Priya Shah", "Sam Rivera"], ok: false)
+    try lib.appendCallApp(a, for: "one")
+    try lib.appendCallApp(b, for: "one")
+    #expect(FileManager.default.fileExists(atPath: folder.appending(path: MeetingFolder.callApp).path))
+    #expect(library(root).readCallAppLog(id: "one") == [a, b])
+    #expect(lib.readCallAppLog(id: "missing").isEmpty)
+    #expect(throws: MeetingLibrary.NotFound.self) { try lib.appendCallApp(a, for: "missing") }
+}
+
+@Test func meetingVoicesRoundTrip() throws {
+    let root = tempRoot(); defer { try? FileManager.default.removeItem(at: root) }
+    let folder = try library(root).save(kickoff(id: "one"))
+    let lib = library(root)
+    #expect(lib.readMeetingVoices(id: "one") == nil)
+    let v = MeetingVoices(model: "test", voices: ["s1": MeetingVoice(embedding: [0.5, 0.25], segments: [[0, 4.5]])])
+    try lib.saveMeetingVoices(v, for: "one")
+    #expect(FileManager.default.fileExists(atPath: folder.appending(path: MeetingFolder.voices).path))
+    #expect(library(root).readMeetingVoices(id: "one") == v)
+    #expect(throws: MeetingLibrary.NotFound.self) { try lib.saveMeetingVoices(v, for: "missing") }
+}
+
+@Test func voiceBookAtRoot() throws {
+    let root = tempRoot(); defer { try? FileManager.default.removeItem(at: root) }
+    let lib = library(root)
+    #expect(lib.readVoiceBook() == VoiceBook())
+    var book = VoiceBook()
+    book.teach(name: "Priya Shah", embedding: [1, 0], meetingID: "one", model: "test", date: start)
+    try lib.saveVoiceBook(book)
+    #expect(FileManager.default.fileExists(atPath: root.appending(path: VoiceBook.file).path))
+    #expect(library(root).readVoiceBook() == book)
+}
