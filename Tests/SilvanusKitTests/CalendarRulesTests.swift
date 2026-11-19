@@ -26,6 +26,23 @@ import Testing
         #expect(CalendarRules.event(at: ten.addingTimeInterval(-900), in: events) == nil)
     }
 
+    @Test("A recording a few minutes off the event's start still takes the event, and its meeting links back")
+    func fewMinutesOff() {
+        let kickoff = CalendarEvent(id: "kickoff", title: "Acme kickoff", start: ten, end: ten.addingTimeInterval(1_800),
+                                    people: [CalendarPerson(name: "Sam Rivera", address: "sam.rivera@acme.test"),
+                                             CalendarPerson(name: "Priya Shah")])
+        for offset in [-9.5 * 60, -60, 0, 7 * 60, 29 * 60] as [TimeInterval] {
+            let start = ten.addingTimeInterval(offset)
+            #expect(CalendarRules.event(at: start, in: [kickoff])?.attendees == ["Sam Rivera", "Priya Shah"], "\(offset)")
+            let made = Meeting(info: MeetingInfo(id: "made", title: "Acme kickoff", start: start))
+            #expect(CalendarRules.meeting(for: kickoff, in: [made])?.id == "made", "\(offset)")
+        }
+        // More than 10 minutes early, or after the event ends, is a different recording.
+        for offset in [-11 * 60, 30 * 60] as [TimeInterval] {
+            #expect(CalendarRules.event(at: ten.addingTimeInterval(offset), in: [kickoff]) == nil, "\(offset)")
+        }
+    }
+
     @Test("With two events at once, the one with a call link wins")
     func linkWins() {
         let events = [event("Focus time", at: 0, minutes: 120), event("Acme kickoff", at: -600, minutes: 60, link: "https://meet.google.com/abc-defg-hij")]
