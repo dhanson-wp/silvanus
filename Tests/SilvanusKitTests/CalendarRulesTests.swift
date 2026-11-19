@@ -38,7 +38,7 @@ import Testing
         #expect(CalendarRules.event(at: ten, in: events) == nil)
     }
 
-    @Test("Coming up is today and tomorrow, in time order, without declined, all-day, or finished events")
+    @Test("Coming up is today and the next six days, in time order, without declined, all-day, or finished events")
     func comingUp() {
         let events = [
             event("Earlier standup", at: -7_200),
@@ -47,15 +47,60 @@ import Testing
             event("Declined", at: 7_200, declined: true),
             event("Holiday", at: 0, minutes: 1_440, allDay: true),
             event("Tomorrow sync", at: 86_400),
-            event("Next week", at: 86_400 * 3),
+            event("Later this week", at: 86_400 * 3),
+            event("Last day", at: 86_400 * 6),
+            event("Next week", at: 86_400 * 7),
         ]
         let days = CalendarRules.comingUp(events, now: ten, calendar: calendar)
-        #expect(days.count == 2)
-        #expect(days[0].isToday && !days[1].isToday)
+        #expect(days.count == 7)
+        #expect(days[0].isToday && days.dropFirst().allSatisfy { !$0.isToday })
         #expect(days[0].events.map(\.title) == ["Acme kickoff", "Design review"])
         #expect(days[1].events.map(\.title) == ["Tomorrow sync"])
+        #expect(days[3].events.map(\.title) == ["Later this week"])
+        #expect(days[6].events.map(\.title) == ["Last day"])
+        #expect(!days.flatMap(\.events).map(\.title).contains("Next week"))
         #expect(CalendarRules.isNow(days[0].events[0], now: ten))
         #expect(!CalendarRules.isNow(days[0].events[1], now: ten))
+    }
+
+    /// A week of days from today, with `counts[i]` events on day i.
+    private func week(_ counts: [Int]) -> [CalendarRules.Day] {
+        counts.enumerated().map { offset, count in
+            let day = ten.addingTimeInterval(Double(offset) * 86_400)
+            return CalendarRules.Day(date: day, isToday: offset == 0,
+                                     events: (0..<count).map { event("Day \(offset) #\($0)", at: Double(offset) * 86_400 + Double($0) * 3_600) })
+        }
+    }
+
+    @Test("The week folds at about six events, by whole days, and leaves out empty days after today")
+    func weekFolds() {
+        let days = week([2, 0, 3, 2, 0, 1, 4])
+        let folded = CalendarRules.week(days, expanded: false)
+        #expect(folded.days.map(\.events.count) == [2, 3])
+        #expect(folded.hidden == 7)
+        let open = CalendarRules.week(days, expanded: true)
+        #expect(open.days.map(\.events.count) == [2, 3, 2, 1, 4])
+        #expect(open.hidden == 0)
+    }
+
+    @Test("An empty today still shows, and a quiet week shows every day with events")
+    func quietWeek() {
+        let folded = CalendarRules.week(week([0, 0, 1, 0, 2, 0, 0]), expanded: false)
+        #expect(folded.days.map(\.events.count) == [0, 1, 2])
+        #expect(folded.days[0].isToday)
+        #expect(folded.hidden == 0)
+        let empty = CalendarRules.week(week([0, 0, 0, 0, 0, 0, 0]), expanded: false)
+        #expect(empty.days.count == 1 && empty.days[0].isToday && empty.hidden == 0)
+    }
+
+    @Test("A busy today and the next day with events always show, past the fold")
+    func busyDays() {
+        let folded = CalendarRules.week(week([8, 0, 5, 1]), expanded: false)
+        #expect(folded.days.map(\.events.count) == [8, 5])
+        #expect(folded.hidden == 1)
+        let busyTomorrow = CalendarRules.week(week([0, 9, 1]), expanded: false)
+        #expect(busyTomorrow.days.map(\.events.count) == [0, 9])
+        #expect(busyTomorrow.hidden == 1)
     }
 
     @Test("Join links are found in the event's text, on the call services' own domains only")
