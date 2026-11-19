@@ -870,10 +870,10 @@ extension AppModel {
 
     /// Adds the address on nearly every meeting in the library to the user's own
     /// (`Identity.ownAddress`): the fallback for a calendar that never says which is theirs.
+    /// Only while no own address is known (see `Identity.ownAddress`).
     func learnOwnAddress() {
-        if let guess = Identity.ownAddress(in: meetings.map(\.info)), !AppDefaults.foundAddresses.contains(guess) {
-            AppDefaults.foundAddresses.insert(guess)
-        }
+        guard AppDefaults.ownAddresses.isEmpty, let guess = Identity.ownAddress(in: meetings.map(\.info)) else { return }
+        AppDefaults.foundAddresses.insert(guess)
     }
 
     /// Settings > General > Your name, as typed. Empty shows Me on transcripts.

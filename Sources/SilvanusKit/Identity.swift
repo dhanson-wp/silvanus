@@ -25,7 +25,9 @@ public enum Identity {
     /// The user's own address, guessed from the meetings in the library: the address on
     /// nearly every meeting that lists addresses (`CalendarRules.ownAddress`). Every meeting
     /// in the library is one the user was at, so their address is the one they all share.
-    /// Attendees given by name only don't count.
+    /// Attendees given by name only don't count. Only worth asking while no own address is
+    /// known: once one is, new meetings leave it off their attendees, and a colleague who's
+    /// on most of them could look like the user.
     public static func ownAddress(in meetings: [MeetingInfo]) -> String? {
         CalendarRules.ownAddress(attendeesByEvent: meetings.map { info in
             info.attendees.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }

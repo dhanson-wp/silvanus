@@ -1294,6 +1294,11 @@ enum SelfTest {
         check("typed addresses replace the found ones", AppDefaults.ownAddresses == ["sam@home.test"] && model.myAddresses == "sam@home.test")
         model.myAddresses = ""
         check("clearing the field goes back to the found ones", AppDefaults.ownAddresses == [me] && AppDefaults.typedAddresses == nil)
+        AppDefaults.foundAddresses = ["sam@home.test"]
+        model.reload()
+        check("once an address is known, the library isn't asked again", AppDefaults.ownAddresses == ["sam@home.test"],
+              Identity.text(AppDefaults.ownAddresses))
+        AppDefaults.foundAddresses = [me]
 
         check("test runs never use this Mac's account name", AppDefaults.userName.isEmpty && model.namePlaceholder == "Me")
         model.myName = "  Sam Rivera "

@@ -89,8 +89,9 @@ actor LocalModel {
     }
 
     /// The model's answer to `user`, following `system`. Stops at the model's own end, or
-    /// after `maxTokens`. `onText` gets the answer so far as it grows.
-    func answer(system: String = "", user: String, maxTokens: Int = 1024,
+    /// after `maxTokens`: room for a long meeting's to-dos and its summary in one answer.
+    /// `onText` gets the answer so far as it grows.
+    func answer(system: String = "", user: String, maxTokens: Int = 2048,
                 onText: (@Sendable (String) -> Void)? = nil) throws -> String {
         guard let model else { throw LocalModelError.noModel }
         let vocab = llama_model_get_vocab(model)

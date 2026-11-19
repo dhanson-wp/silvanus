@@ -169,5 +169,9 @@ import Testing
                                                             ["e@x.test", "f@x.test"]]) == nil)
         // Meetings with nobody else don't count.
         #expect(CalendarRules.ownAddress(attendeesByEvent: [[me], [me], ["priya@acme.test"]]) == nil)
+        // One-on-ones with the same person: either could be me, so no guess.
+        let oneOnOnes = Array(repeating: [me, "priya@acme.test"], count: 4)
+        #expect(CalendarRules.ownAddress(attendeesByEvent: oneOnOnes) == nil)
+        #expect(CalendarRules.ownAddress(attendeesByEvent: oneOnOnes + [[me, "jordan@acme.test"]]) == me)
     }
 }

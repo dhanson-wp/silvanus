@@ -12,7 +12,7 @@ import SilvanusKit
 ///
 /// Who the user is comes from APP_ME_NAME (the mic side's name; default Me), APP_USER_NAME,
 /// and APP_OWN_ADDRESSES (comma-separated), plus the address on nearly every meeting in the
-/// folder (`Identity.ownAddress`). Refuses without APP_STORE.
+/// folder (`Identity.ownAddress`) when none of those gives one. Refuses without APP_STORE.
 enum RelabelCommand {
     static func runIfRequested() -> Int32? {
         let env = ProcessInfo.processInfo.environment
@@ -28,7 +28,7 @@ enum RelabelCommand {
         let me = env["APP_ME_NAME"].flatMap { $0.isEmpty ? nil : $0 } ?? AppDefaults.meName
         let name = env["APP_USER_NAME"] ?? AppDefaults.userName
         var own = AppDefaults.ownAddresses.union(Identity.addresses(in: env["APP_OWN_ADDRESSES"] ?? ""))
-        if let guess = Identity.ownAddress(in: meetings.map(\.info)) { own.insert(guess) }
+        if own.isEmpty, let guess = Identity.ownAddress(in: meetings.map(\.info)) { own.insert(guess) }
         print("RELABEL me \"\(me)\", own addresses: \(own.isEmpty ? "none" : Identity.text(own))\(dry ? " (dry run)" : "")")
 
         var changed = 0, failed = 0
