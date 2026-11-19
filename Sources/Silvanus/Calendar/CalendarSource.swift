@@ -99,8 +99,9 @@ struct CalendarSource {
         return name.contains("@") && !name.contains(" ") ? name : nil
     }
 
-    /// Each attendee other than the user, by name, or by address when the calendar has no name.
-    /// The user is the calendar's current user, or one of their own accounts' addresses.
+    /// Each attendee other than the user, by name (or by address when the calendar has no
+    /// name), with their address for Contacts photos. The user is the calendar's current
+    /// user, or one of their own accounts' addresses.
     private static func event(_ event: EKEvent, own: Set<String>) -> CalendarEvent {
         let people = (event.attendees ?? []).filter { person in
             !person.isCurrentUser && !own.contains(address(person)?.lowercased() ?? "")
@@ -109,9 +110,11 @@ struct CalendarSource {
             id: "\(event.calendarItemIdentifier)-\(Int(event.startDate.timeIntervalSince1970))",
             title: (event.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines),
             start: event.startDate, end: event.endDate,
-            attendees: people.compactMap { person in
+            people: people.compactMap { person in
                 let name = person.name?.trimmingCharacters(in: .whitespaces) ?? ""
-                return name.isEmpty ? address(person) : name
+                let address = address(person)
+                guard let shown = name.isEmpty ? address : name else { return nil }
+                return CalendarPerson(name: shown, address: address)
             },
             isAllDay: event.isAllDay,
             declined: (event.attendees ?? []).contains { $0.isCurrentUser && $0.participantStatus == .declined },

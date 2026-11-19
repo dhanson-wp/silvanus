@@ -7,7 +7,7 @@ enum KitType: String, CaseIterable {
     case title, heading, subheading, body, transcript
     case rowTitle, rowTitleSelected, settingTitle, button, dayHeading
     case tab, chip, label, section, meta
-    case monoTime, monoSmall, dayNumber
+    case monoTime, monoSmall, dayNumber, avatar
     /// The recording controls and the Meeting detected prompt.
     case barState, barTime, barNote, promptTitle, promptBody, promptButton
 
@@ -21,6 +21,7 @@ enum KitType: String, CaseIterable {
         case .chip: 12.5
         case .tab, .label, .section, .monoTime: 12
         case .meta, .monoSmall, .barState, .barTime: 11
+        case .avatar: 10
         case .dayNumber: 28
         case .promptTitle: 15
         case .promptBody: 13
@@ -31,7 +32,7 @@ enum KitType: String, CaseIterable {
     var weight: Font.Weight {
         switch self {
         case .title, .heading, .dayHeading: .bold
-        case .subheading, .barState, .promptTitle, .promptButton: .semibold
+        case .subheading, .barState, .promptTitle, .promptButton, .avatar: .semibold
         case .rowTitleSelected, .settingTitle, .button, .tab: .medium
         default: .regular
         }
@@ -50,6 +51,7 @@ enum KitType: String, CaseIterable {
         case .chip: 15
         case .tab, .label, .section, .monoTime: 14
         case .meta, .monoSmall, .barState, .barTime: 13
+        case .avatar: 12
         case .dayNumber: 28
         case .promptTitle: 21
         case .promptBody: 21

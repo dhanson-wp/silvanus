@@ -262,6 +262,8 @@ struct MeetingCommands: Commands {
             }
             Button("Home", action: model.showHome)
                 .keyboardShortcut("h", modifiers: [.shift, .command])
+            Toggle("Whole Week on Home", isOn: Binding(get: { model.comingUpExpanded }, set: { _ in model.toggleWholeWeek() }))
+                .keyboardShortcut("w", modifiers: [.control, .command])
             Button("To-dos", action: model.showTodos)
                 .keyboardShortcut("t", modifiers: [.shift, .command])
             Divider()

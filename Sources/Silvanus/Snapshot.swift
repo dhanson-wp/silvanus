@@ -9,8 +9,9 @@ import SwiftUI
 /// writes <page>-light.png and <page>-dark.png for every sidebar page, the window frame at
 /// its default and minimum sizes and with the sidebar hidden (captureFrames), and
 /// settings-<pane>-light.png and settings-<pane>-dark.png for every Settings pane (Settings is
-/// open in the main window; Summaries also as settings-summaries-none and
-/// settings-summaries-downloading, with made-up models), then quits.
+/// open in the main window; Calendar also as settings-calendar-connected, with Photos from
+/// Contacts; Summaries also as settings-summaries-none and settings-summaries-downloading,
+/// with made-up models), then quits.
 /// Each PNG gets a <page>-<mode>-layout.json with the grid probes (tools/check-layout.swift).
 /// It also writes canvas-light.png and canvas-dark.png: the notes canvas with a seeded meeting open.
 /// APP_SNAPSHOT_PAGES=all,starred limits the pages. Add "window" for the frames, "canvas" for the
@@ -93,6 +94,15 @@ enum Snapshot {
                         model.settingsPane = pane
                         try? await Task.sleep(for: .seconds(0.8))
                         capture(to: "\(dir)/settings-\(pane.rawValue)-\(mode).png")
+                        if pane == .calendar {
+                            // Connected, with Photos from Contacts not asked yet (made-up account).
+                            let saved = (model.calendar, model.contacts)
+                            model.calendar = .fixed([], accounts: ["iCloud"])
+                            model.contacts = .fixed([:], access: .notAsked)
+                            try? await Task.sleep(for: .seconds(0.5))
+                            capture(to: "\(dir)/settings-calendar-connected-\(mode).png")
+                            (model.calendar, model.contacts) = saved
+                        }
                         if pane == .summaries {
                             // Summaries again with no model yet, and partway through a download.
                             let staged = model.summaryModels.staged
@@ -218,8 +228,11 @@ enum Snapshot {
         model.selection = nil
     }
 
-    /// Home at 910 × 600, with made-up events (never the Mac's calendars):
-    ///   home-<mode>.png          Coming up: today with two events (one on now, with Join) and tomorrow with one
+    /// Home at 910 × 600, with a made-up week (never the Mac's calendars or Contacts):
+    ///   home-<mode>.png          Coming up folded: today with two events (one on now, with Join),
+    ///                            tomorrow and Saturday-ish, then Show More; circles with a made-up
+    ///                            photo, initials, and a "+N"
+    ///   home-week-<mode>.png     the same after Show More: the whole week
     ///   home-connect-<mode>.png  before the calendar is connected
     ///   home-model-<mode>.png    the model card under Coming up, before a model is downloaded
     ///   home-model-downloading-<mode>.png  the same card partway through the download
@@ -228,23 +241,20 @@ enum Snapshot {
         model.sidebar = .all
         model.sidebarVisible = true
         main.setContentSize(Metric.windowDefault)
-        let saved = model.calendar
-        let now = Date()
-        let noon = Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, of: now) ?? now
-        let events = [
-            CalendarEvent(id: "kickoff", title: "Acme kickoff", start: now.addingTimeInterval(-600), end: now.addingTimeInterval(1_200),
-                          attendees: ["Sam Rivera", "Priya Shah"], link: URL(string: "https://meet.google.com/abc-defg-hij")),
-            CalendarEvent(id: "review", title: "Design review", start: now.addingTimeInterval(1_800), end: now.addingTimeInterval(3_600),
-                          attendees: ["Jordan Lee"]),
-            CalendarEvent(id: "sync", title: "Weekly sync", start: noon.addingTimeInterval(86_400), end: noon.addingTimeInterval(88_200),
-                          attendees: ["Sam Rivera", "Jordan Lee", "Priya Shah"], link: URL(string: "https://acme.zoom.us/j/123456789")),
-        ]
+        let saved = (model.calendar, model.contacts, model.comingUpExpanded)
+        let events = sampleWeek(now: Date())
+        model.contacts = .fixed(["sam.rivera@acme.test": samplePhoto()])
         for mode in ["light", "dark"] {
             NSApp.appearance = NSAppearance(named: mode == "light" ? .aqua : .darkAqua)
+            model.comingUpExpanded = false
             model.calendar = .fixed(events)
             model.showHome()
             try? await Task.sleep(for: .seconds(0.8))
             capture(to: "\(dir)/home-\(mode).png", window: main)
+            model.comingUpExpanded = true
+            try? await Task.sleep(for: .seconds(0.5))
+            capture(to: "\(dir)/home-week-\(mode).png", window: main)
+            model.comingUpExpanded = false
             model.calendar = .fixed([], access: .notAsked)
             try? await Task.sleep(for: .seconds(0.5))
             capture(to: "\(dir)/home-connect-\(mode).png", window: main)
@@ -261,7 +271,53 @@ enum Snapshot {
             model.summaryModels.staged = staged
             model.modelSetupHidden = true
         }
-        model.calendar = saved
+        (model.calendar, model.contacts, model.comingUpExpanded) = saved
+    }
+
+    /// A made-up week: today two events (one on now, with Join), tomorrow two, nothing the
+    /// day after, two on day 3, then one each on days 5 and 6, so the card folds after day 3.
+    /// Made-up people with made-up addresses; Sam Rivera has a photo in the made-up Contacts.
+    static func sampleWeek(now: Date) -> [CalendarEvent] {
+        let noon = Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, of: now) ?? now
+        func person(_ name: String) -> CalendarPerson {
+            CalendarPerson(name: name, address: name.lowercased().replacingOccurrences(of: " ", with: ".") + "@acme.test")
+        }
+        let sam = person("Sam Rivera"), priya = person("Priya Shah"), jordan = person("Jordan Lee")
+        let team = [sam, priya, jordan, person("Alex Kim"), person("Morgan Diaz"), person("Riley Chen"), person("Casey Park")]
+        func day(_ offset: Int, _ hour: Double, _ title: String, _ people: [CalendarPerson], minutes: Double = 30,
+                 link: String? = nil) -> CalendarEvent {
+            let start = noon.addingTimeInterval(Double(offset) * 86_400 + (hour - 12) * 3_600)
+            return CalendarEvent(id: "\(title)-\(offset)", title: title, start: start, end: start.addingTimeInterval(minutes * 60),
+                                 people: people, link: link.flatMap(URL.init(string:)))
+        }
+        return [
+            CalendarEvent(id: "kickoff", title: "Acme kickoff", start: now.addingTimeInterval(-600), end: now.addingTimeInterval(1_200),
+                          people: [sam, priya, jordan], link: URL(string: "https://meet.google.com/abc-defg-hij")),
+            CalendarEvent(id: "review", title: "Design review", start: now.addingTimeInterval(1_800), end: now.addingTimeInterval(3_600),
+                          people: [jordan]),
+            day(1, 10, "Weekly sync", team, link: "https://acme.zoom.us/j/123456789"),
+            day(1, 14, "Hiring plan", [priya, sam]),
+            day(3, 9.5, "Roadmap review", Array(team.prefix(4)), minutes: 60, link: "https://meet.google.com/abc-defg-hij"),
+            day(3, 15, "1:1 with Sam", [sam]),
+            day(5, 11, "Launch check-in", Array(team.prefix(5))),
+            day(6, 16, "Retro", team, minutes: 45),
+        ]
+    }
+
+    /// A made-up contact photo, drawn here (no image files outside Brand/): a head and
+    /// shoulders on a soft ground.
+    static func samplePhoto() -> Data {
+        let size = NSSize(width: 64, height: 64)
+        let image = NSImage(size: size, flipped: false) { rect in
+            NSGradient(starting: .systemTeal, ending: .systemIndigo)?.draw(in: rect, angle: -60)
+            NSColor.white.withAlphaComponent(0.85).setFill()
+            NSBezierPath(ovalIn: NSRect(x: 22, y: 30, width: 20, height: 20)).fill()
+            NSBezierPath(ovalIn: NSRect(x: 12, y: -10, width: 40, height: 36)).fill()
+            return true
+        }
+        guard let tiff = image.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
+              let png = rep.representation(using: .png, properties: [:]) else { return Data() }
+        return png
     }
 
     /// The To-dos page (the sidebar's To-dos row) at 910 × 600:

@@ -123,6 +123,7 @@ struct KitGallery: View {
         case .monoTime: "09:30"
         case .monoSmall: "00:00 / 00:55"
         case .dayNumber: "5"
+        case .avatar: "SR"
         case .barState: "Recording"
         case .barTime: "12:34 elapsed"
         case .barNote: "Audio isn't being saved."

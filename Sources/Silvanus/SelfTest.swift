@@ -149,6 +149,7 @@ enum SelfTest {
             await checkMeetingDetection(model: model)
             await checkRecording(model: model)
             await checkCalendar(model: model)
+            await checkComingUpWeek(model: model)
             if ProcessInfo.processInfo.environment["APP_SELFTEST_AUDIO"] == "1" {
                 await checkAfterCall(model: model)
                 await checkRecordedSpeech(model: model)
@@ -1482,6 +1483,71 @@ enum SelfTest {
     /// buffers through the real SegmentWriter: no device opens and nothing asks for a
     /// permission. The after-call pass is a stand-in that stitches the real segments and
     /// writes an empty transcript (APP_SELFTEST_AUDIO runs the real one on speech).
+    /// Coming up for the week, with attendee circles (S-040), on made-up events and made-up
+    /// Contacts, never the Mac's: the week span, the fold and Show More, Contacts asked only
+    /// from Connect Calendar or Connect Contacts, and photos matched by address.
+    private static func checkComingUpWeek(model: AppModel) async {
+        let saved = (model.calendar, model.contacts, model.comingUpExpanded)
+        defer { (model.calendar, model.contacts, model.comingUpExpanded) = saved }
+        check("test runs start with no Contacts access and never ask", model.contactsAccess == .notAsked && model.attendeePhotos.isEmpty)
+
+        let now = Date()
+        let events = Snapshot.sampleWeek(now: now)
+        model.now = now
+        model.comingUpExpanded = false
+        model.calendar = .fixed(events)
+        let titles = model.comingUp.flatMap(\.events).map(\.title)
+        check("Coming up spans today and the next six days", model.comingUp.count == 7 && titles.contains("Retro"), "\(titles)")
+        let folded = CalendarRules.week(model.comingUp, expanded: model.comingUpExpanded)
+        check("the week folds at about six events, with the rest behind Show More",
+              folded.hidden > 0 && !folded.days.flatMap(\.events).map(\.title).contains("Retro"), "hidden \(folded.hidden)")
+        model.selection = model.meetings.first?.id
+        model.toggleWholeWeek()
+        let open = CalendarRules.week(model.comingUp, expanded: model.comingUpExpanded)
+        check("View > Whole Week on Home shows Home with every day that has events",
+              model.isHome && open.hidden == 0 && open.days.flatMap(\.events).map(\.title).contains("Retro"))
+        model.toggleWholeWeek()
+        check("toggling it again folds the week", !model.comingUpExpanded)
+
+        // Photos: only for addresses Contacts has, matched by address, never by name.
+        let sam = CalendarPerson(name: "Sam Rivera", address: "sam.rivera@acme.test")
+        let priya = CalendarPerson(name: "Priya Shah", address: "priya.shah@acme.test")
+        let samByName = CalendarPerson(name: "Sam Rivera")
+        model.contacts = .fixed(["sam.rivera@acme.test": Snapshot.samplePhoto()])
+        await poll { model.photo(for: sam) != nil }
+        check("a contact's photo reaches Home, matched by address",
+              model.photo(for: sam) != nil && model.photo(for: CalendarPerson(name: "Sam", address: "SAM.RIVERA@acme.test")) != nil)
+        check("people without a photo, or without an address, show initials",
+              model.photo(for: priya) == nil && model.photo(for: samByName) == nil)
+        model.contacts = .fixed(["sam.rivera@acme.test": Snapshot.samplePhoto()], access: .denied)
+        check("with Contacts turned down, every circle shows initials", model.contactsAccess == .denied && model.attendeePhotos.isEmpty)
+
+        // Connect Calendar asks for Contacts after the calendar, once, and only when not asked yet.
+        let asked = AskCount()
+        var contacts = ContactPhotos.fixed([:], access: .notAsked)
+        contacts.request = { asked.count += 1; return .allowed }
+        model.contacts = contacts
+        model.calendar = .fixed(events)
+        model.connectCalendar()
+        await poll { asked.count > 0 }
+        check("Connect Calendar asks for Contacts after the calendar", asked.count == 1)
+        model.contacts = .fixed([:], access: .allowed)
+        model.connectCalendar()
+        try? await Task.sleep(for: .milliseconds(200))
+        check("Connect Calendar doesn't ask for Contacts again once answered", asked.count == 1)
+        model.calendar = .fixed([], access: .denied)
+        model.contacts = contacts
+        model.connectCalendar()
+        try? await Task.sleep(for: .milliseconds(200))
+        check("with the calendar turned down, Connect Calendar doesn't ask for Contacts", asked.count == 1)
+        model.connectContacts()
+        await poll { asked.count > 1 }
+        check("Connect Contacts asks for Contacts", asked.count == 2)
+    }
+
+    /// Counts the made-up Contacts prompts.
+    @MainActor private final class AskCount { var count = 0 }
+
     /// The calendar connection (S-023, S-040) on made-up events, never the Mac's calendars:
     /// Home's Coming up, an event opening its meeting, and a recording titled after the
     /// event that's on.

@@ -48,6 +48,15 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         accounts.isEmpty ? "No calendar accounts on this Mac yet." : "Reading calendars from: " + accounts.joined(separator: ", ") + "."
     }
 
+    /// Under Photos from Contacts: without access, circles show initials.
+    static func contactsFootnote(_ access: CalendarAccess) -> String {
+        switch access {
+        case .allowed: "Silvanus only reads photos, matched by email address. It never changes your contacts."
+        case .notAsked: "macOS asks once. Without it, people show as their initials."
+        case .denied: "Contacts access is off for Silvanus. People show as their initials."
+        }
+    }
+
     static func calendarFootnote(_ access: CalendarAccess) -> String {
         switch access {
         case .allowed: "Silvanus only reads your calendar. It never changes it."
@@ -170,6 +179,22 @@ struct SettingsScreen: View {
                         Button("Add Google Calendar…", action: model.addCalendarAccount)
                             .buttonStyle(KitButtonStyle())
                             .help("Opens System Settings > Internet Accounts")
+                    }
+                    SettingRow(title: "Photos from Contacts",
+                               description: "Shows the people on your upcoming calls with their Contacts photos.",
+                               footnote: SettingsPane.contactsFootnote(model.contactsAccess)) {
+                        switch model.contactsAccess {
+                        case .allowed:
+                            Text("Connected")
+                                .kitType(.rowTitle)
+                                .foregroundStyle(Ink.textSecondary)
+                        case .notAsked:
+                            Button("Connect Contacts", action: model.connectContacts)
+                                .buttonStyle(KitButtonStyle())
+                        case .denied:
+                            Button("Open System Settings…", action: model.openContactsSettings)
+                                .buttonStyle(KitButtonStyle())
+                        }
                     }
                 }
             case .summaries:

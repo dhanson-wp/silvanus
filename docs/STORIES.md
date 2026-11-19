@@ -329,17 +329,22 @@ Status: done
 Note: Connect Calendar was checked with a real Google calendar on 2026-11-11 (the events showed on Home). A real recording taking an event's title is still to check. Starting a recording in a meeting that's already open keeps that meeting's title.
 
 ### S-040 See upcoming calls
-As the user, I see my next calls for today and tomorrow, and start notes for one with a click.
-Screens: home
+As the user, I see my calls for the week, with who's on each, and start notes for one with a click.
+Screens: home, settings-calendar
 Depends: S-023
 Acceptance:
-- [snap] Home (and the canvas with no meeting open) shows Coming up: today and tomorrow, each event with its time, title, and how many people; declined, all-day, and finished events are left out.
+- [snap] Home (and the canvas with no meeting open) shows Coming up: today and the next six days, by day, each event with its title, time, and attendee circles; declined, all-day, and finished events are left out.
+- [unit] Today always shows ("Nothing on your calendar" when empty); later days show only with events. The card folds at about six events by whole days (today and the next day with events always show), and Show More shows the rest of the week; View > Whole Week on Home (⌃⌘W) does the same.
+- [unit] Up to four circles, or three and "+N"; initials from the first and last words of a name or an address; each person keeps one avatar color.
+- [self] Photos come from Contacts, matched by email address only; without a photo, an address, or Contacts access, a circle shows initials. Nothing goes over the network.
+- [self] Contacts is asked for only from Connect Calendar (after the calendar, when not asked yet) and from Connect Contacts in Settings > Calendar; test runs never ask.
+- [manual] Hovering a circle names the person; hovering "+N" names the rest.
 - [self] Clicking an event creates a meeting titled after it, with attendees, ready to record; clicking it again opens the same one.
 - [unit] Join opens the event's Zoom, Meet, or Teams link, only on those services' own domains.
 - [self] Events come from EventKit, read-only, from 1 day back to 14 days ahead.
 - [snap] Before the calendar is connected, the card offers Connect Calendar.
 Status: done
-Note: the menu bar menu doesn't list the next events yet, and events show a count of people, not avatars.
+Note: the menu bar menu doesn't list the next events yet. Contacts photos and the hover names are still to check with a real calendar and Contacts.
 
 ### S-024 Stop automatically when the call ends
 As the user, the recording stops when the call app releases the mic near the event's end.

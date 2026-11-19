@@ -144,6 +144,7 @@ enum InkToken: String, CaseIterable {
     case controlHover
     case recording, onRecording, recordingText
     case barGround, barRaised, barEdge, barText, barTextSecondary
+    case avatar1, onAvatar1, avatar2, onAvatar2, avatar3, onAvatar3
 
     /// The light and dark value in a set.
     func pair(_ set: ColorSet) -> InkPair {
@@ -199,6 +200,14 @@ enum InkToken: String, CaseIterable {
         case .barEdge: InkPair(P.gold)
         case .barText: InkPair(P.ivory)
         case .barTextSecondary: InkPair(P.mutedIvory)
+        // Attendee circles without a photo: the brand's three grounds, each with the text
+        // that reads on it (onAvatar1 4.68:1 in dark, the lowest of the six).
+        case .avatar1: InkPair(light: P.parchment, dark: P.mutedInk)
+        case .onAvatar1: InkPair(light: P.midnight, dark: P.ivory)
+        case .avatar2: InkPair(P.gold)
+        case .onAvatar2: InkPair(P.midnight)
+        case .avatar3: P.primaryControl
+        case .onAvatar3: P.onPrimary
         }
     }
 
@@ -219,7 +228,7 @@ enum InkToken: String, CaseIterable {
         case .primaryControl: P.refControlOn
         case .onPrimary: P.refControlKnob
         case .focus, .recording, .onRecording, .recordingText, .barGround, .barRaised, .barEdge, .barText,
-             .barTextSecondary: nil
+             .barTextSecondary, .avatar1, .onAvatar1, .avatar2, .onAvatar2, .avatar3, .onAvatar3: nil
         }
     }
 
@@ -248,6 +257,9 @@ enum InkToken: String, CaseIterable {
         pairs.append((.barTextSecondary, .barGround))
         pairs.append((.barTextSecondary, .barRaised))
         pairs.append((.barGround, .barEdge))
+        pairs.append((.onAvatar1, .avatar1))
+        pairs.append((.onAvatar2, .avatar2))
+        pairs.append((.onAvatar3, .avatar3))
         return pairs
     }()
 }
@@ -287,6 +299,13 @@ enum Ink {
     static let barText = InkToken.barText.color
     /// The time, the grip's dots, quiet level bars, and button borders on the bar.
     static let barTextSecondary = InkToken.barTextSecondary.color
+    /// Attendee circles without a photo: a ground and the initials on it, picked per person
+    /// by `Avatars.style`.
+    static let avatars: [(ground: Color, text: Color)] = [
+        (InkToken.avatar1.color, InkToken.onAvatar1.color),
+        (InkToken.avatar2.color, InkToken.onAvatar2.color),
+        (InkToken.avatar3.color, InkToken.onAvatar3.color),
+    ]
 }
 
 extension Ink {
@@ -360,9 +379,10 @@ enum Motion {
 extension Metric {
     static let comingUpCorner: CGFloat = 12
     static let comingUpBorder: CGFloat = 0.5
-    /// The day number's leading edge, and the month and weekday's, from the card's.
+    /// The day number's leading edge, and the month and weekday's, from the card's. The month
+    /// is 52 in (measured 48), so the widest day numbers (30 is 34.3 wide at 28 pt) fit.
     static let comingUpDayX: CGFloat = 16
-    static let comingUpMonthX: CGFloat = 48
+    static let comingUpMonthX: CGFloat = 52
     /// Where event rows start, from the card's leading edge.
     static let comingUpEventsX: CGFloat = 168
     /// The accent rule beside an event: 3 wide, 32 tall, corner 1.5; the title 14 after it.
@@ -374,4 +394,9 @@ extension Metric {
     static let comingUpEventPitch: CGFloat = 52
     static let comingUpTodayDot: CGFloat = 4.5
     static let comingUpDash: [CGFloat] = [3, 3]
+    /// Attendee circles: 24 across, each 20 after the last (4 overlap, so initials stay
+    /// whole), with a 1.5 ring in the card's color so overlapping circles stay apart.
+    static let avatarSize: CGFloat = 24
+    static let avatarStep: CGFloat = 20
+    static let avatarRing: CGFloat = 1.5
 }

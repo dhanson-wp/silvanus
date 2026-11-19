@@ -78,6 +78,9 @@ Parts read only these. Each row gives the reference value (for the pixel-compare
 | Ink.barRaised | n/a | n/a | raisedMidnight | raisedMidnight | hover fills on the bar (Pause, Not now, the grip) |
 | Ink.barEdge | n/a | n/a | gold | gold | the bar's and the prompt's 1 pt outer edge, the level bars, the state dot, focus rings on the bar, Record meeting's fill (gold on midnight 8.06:1) |
 | Ink.barText | n/a | n/a | ivory | ivory | the state, icons, the note, Stop's fill, the prompt's title and question (15.40:1 on midnight) |
+| Ink.avatar1 / onAvatar1 | n/a | n/a | parchment / midnight | mutedInk / ivory | attendee circle ground and initials (4.68:1 in dark, the lowest avatar pair) |
+| Ink.avatar2 / onAvatar2 | n/a | n/a | gold / midnight | gold / midnight | attendee circle ground and initials (gold as fill, 8.06:1) |
+| Ink.avatar3 / onAvatar3 | n/a | n/a | midnight / ivory | ivory / midnight | attendee circle ground and initials (primaryControl / onPrimary) |
 | Ink.barTextSecondary | n/a | n/a | mutedIvory | mutedIvory | the time, the grip's dots, quiet level bars, outlined button edges, the prompt's source line (8.93:1 on midnight, 7.79:1 on raisedMidnight) |
 
 Why these choices:
@@ -145,6 +148,7 @@ System font throughout (SF Pro, and SF Mono for times). The reference uses the s
 | monoTime | SF Mono | 12 | regular | 14 | meeting row time, event time |
 | monoSmall | SF Mono | 11 | regular | 13 | player time, transcript timestamp |
 | dayNumber | system | 28 | regular | 28 | Coming up day number (adapted) |
+| avatar | system | 10 | semibold | 12 | initials in an attendee circle, and its "+N" |
 | barState | system | 11 | semibold | 13 | the recording controls' state ("Recording", "Paused", "Audio lost", "Mic only") |
 | barTime | system, tabular digits | 11 | regular | 13 | the recording controls' time ("12:34 elapsed") |
 | barNote | system | 12 | regular | 16 | the note above the recording controls, the prompt's source line (both wrap) |
@@ -253,10 +257,12 @@ Organization part, adapted to this grid. It sits in the canvas on the home page.
 
 - Card: x 221 to 897 (the content column), `Ink.canvas` on `Ink.background`, 0.5 pt `Ink.divider` border, corner 12 (measured). **Adapted**: the reference card is 624 wide in a 1200 pt window; here it fills the content column.
 - Day group: padding 16 top and bottom (measured). Groups are split by a 0.5 pt dashed `Ink.divider` line.
-- Day column: `dayNumber` at +16 from the card's leading edge (**adapted** from 25 to match the 12 pt content rhythm plus a 4 pt card inset), month (`meta`, medium) and weekday (`meta`, `textSecondary`) at +48, month cap top level with the top of the digits and weekday 12 below (measured 12). A 4.5 pt today dot in `Ink.accent` sits 4 after the month (gold, fill only).
+- Day column: `dayNumber` at +16 from the card's leading edge (**adapted** from 25 to match the 12 pt content rhythm plus a 4 pt card inset), month (`meta`, medium) and weekday (`meta`, `textSecondary`) at +52 (**adapted** from the measured 48: the widest day numbers, 20 to 30, are up to 34.3 wide at 28 pt), month cap top level with the top of the digits and weekday 12 below (measured 12). A 4.5 pt today dot in `Ink.accent` sits 4 after the month (gold, fill only).
 - Event rows start at +168 (measured). Each has a 3 pt wide vertical rule in `Ink.accent` (corner 1.5) spanning the title and time, then the title (`rowTitle`) at 14 after the rule, then the time (`monoTime`, `textSecondary`) 20.5 below the title's cap top. **Adapted**: the reference uses 18 between title and time; Silvanus uses the sidebar row's 20.5, so the rule is 32 tall and events repeat every 52 (the reference's 48 plus that 4).
 - States per event row: rest; hover (selection fill, corner 8, inset 4 from the card); pressed; focused (ring); now (the rule turns `Ink.recording` while a meeting is live).
-- Empty: one row in `textSecondary`, "Nothing on your calendar", same padding.
+- Empty: one row in `textSecondary`, "Nothing on your calendar", same padding. Only today shows empty; later days without events are left out.
+- Attendee circles: at the row's trailing end, before Join. 24 across (`avatarSize`), each 20 after the last (`avatarStep`, a 4 overlap so initials stay whole), the first on top. Each has a 1.5 ring in `Ink.canvas` (`avatarRing`), which reads as a gap. A Contacts photo fills the circle; otherwise initials (`avatar`, 10 semibold) on one of three avatar colors per person. Up to four, or three and a "+N" circle (`Ink.controlHover`, 0.5 `Ink.divider` edge, `textSecondary` label).
+- Fold: under the last day, a dashed rule, then Show More (`KitButtonStyle`) lined up with the event rules, and "(N) more events this week" (`label`, `textSecondary`). Show Less once open.
 
 ### Canvas header
 

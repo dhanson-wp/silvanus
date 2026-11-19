@@ -231,8 +231,33 @@ final class AppModel {
     private(set) var calendarAccounts: [String] = []
     @ObservationIgnored private var watchingCalendar = false
 
-    /// Today and tomorrow for the home page's Coming up card.
+    /// Today and the next six days for the home page's Coming up card.
     var comingUp: [CalendarRules.Day] { CalendarRules.comingUp(calendarEvents, now: now) }
+    /// Show More on Coming up (and View > Whole Week on Home): the whole week, not just
+    /// its first six or so events. Show Less folds it again.
+    var comingUpExpanded = false
+
+    /// View > Whole Week on Home: shows Home, with the whole week or folded again.
+    func toggleWholeWeek() {
+        comingUpExpanded.toggle()
+        if !isHome { showHome() }
+    }
+
+    /// Where attendee photos come from: the Mac's Contacts, or made-up photos in test runs.
+    @ObservationIgnored var contacts: ContactPhotos = AppDefaults.isTest ? .fixed([:], access: .notAsked) : .live {
+        didSet { refreshPhotos(again: true) }
+    }
+    /// Whether Silvanus may read Contacts for attendee photos. Settings > Calendar shows it.
+    private(set) var contactsAccess: CalendarAccess = .notAsked
+    /// Contacts thumbnails for the calendar's attendees, by lowercased address, decoded once
+    /// here so Home's redraws never decode them. Addresses with no photo are absent, and
+    /// their circles show initials.
+    private(set) var attendeePhotos: [String: NSImage] = [:]
+    /// Addresses already looked up (with or without a photo), so Home never asks twice.
+    @ObservationIgnored private var photosLookedUp: Set<String> = []
+    @ObservationIgnored private var watchingContacts = false
+    /// Bumped when every photo is looked up again, so an older lookup's answer is dropped.
+    @ObservationIgnored private var photosGeneration = 0
 
     /// Reads the events again. Cheap; called at launch, when Home shows, when the calendars
     /// change, and when a recording starts.
@@ -241,6 +266,7 @@ final class AppModel {
         guard calendarAccess == .allowed else {
             calendarEvents = []
             calendarAccounts = []
+            refreshPhotos()
             return
         }
         calendarAccounts = calendar.accounts()
@@ -251,14 +277,70 @@ final class AppModel {
             watchingCalendar = true
             calendar.onChange { [weak self] in self?.refreshCalendar() }
         }
+        refreshPhotos()
     }
 
-    /// Connect Calendar (Home, Settings > Calendar): asks macOS once, then reads the events.
+    /// Connect Calendar (Home, Settings > Calendar): asks macOS once for the calendar, then
+    /// for Contacts (attendee photos), then reads the events. Contacts is asked only here
+    /// and from Connect Contacts, never at launch.
     func connectCalendar() {
         Task {
             _ = await calendar.request()
+            if calendar.access() == .allowed, contacts.access() == .notAsked {
+                _ = await contacts.request()
+            }
             refreshCalendar()
         }
+    }
+
+    /// Connect Contacts (Settings > Calendar): asks macOS once for Contacts, for attendee photos.
+    func connectContacts() {
+        Task {
+            _ = await contacts.request()
+            refreshPhotos(again: true)
+        }
+    }
+
+    /// Open System Settings… when Contacts access was turned down.
+    func openContactsSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Contacts") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    /// Looks up photos for attendees not looked up yet (all of them with `again`, after
+    /// Contacts changed). Off the main actor, so Home never waits on Contacts.
+    func refreshPhotos(again: Bool = false) {
+        contactsAccess = contacts.access()
+        if again {
+            photosLookedUp = []
+            photosGeneration += 1
+        }
+        guard contactsAccess == .allowed else {
+            attendeePhotos = [:]
+            photosLookedUp = []
+            return
+        }
+        if !watchingContacts {
+            watchingContacts = true
+            contacts.onChange { [weak self] in self?.refreshPhotos(again: true) }
+        }
+        let addresses = Set(calendarEvents.flatMap(\.people).compactMap { $0.address?.lowercased() })
+        let wanted = again ? addresses : addresses.subtracting(photosLookedUp)
+        guard !wanted.isEmpty || again else { return }
+        photosLookedUp.formUnion(wanted)
+        let source = contacts
+        let generation = photosGeneration
+        Task { [weak self] in
+            let found = await source.photos(wanted).compactMapValues(NSImage.init(data:))
+            guard let self, generation == self.photosGeneration else { return }
+            if again { self.attendeePhotos = found } else { self.attendeePhotos.merge(found) { _, new in new } }
+        }
+    }
+
+    /// The Contacts photo for someone invited, if there is one.
+    func photo(for person: CalendarPerson) -> NSImage? {
+        person.address.flatMap { attendeePhotos[$0.lowercased()] }
     }
 
     /// Add Google Calendar: opens System Settings > Internet Accounts, where a Google account
