@@ -311,6 +311,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let code = TranscriptBench.runHeadlessIfRequested() { exit(code) }
         if let code = TranscribeCommand.runIfRequested() { exit(code) }
         if let code = AskCommand.runIfRequested() { exit(code) }
+        if let code = RelabelCommand.runIfRequested() { exit(code) }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {

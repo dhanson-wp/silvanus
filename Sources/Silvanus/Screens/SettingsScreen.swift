@@ -65,6 +65,10 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         }
     }
 
+    /// Settings > General > Your name and Your email addresses.
+    static let nameDescription = "Names your side of transcripts and to-dos. Empty shows Me."
+    static let addressesDescription = "Keeps you off the other side of a call. Separate with commas."
+
     /// The speech model, shown read-only until there is more than one.
     static let modelName = "Parakeet TDT v2, on this Mac"
 }
@@ -124,6 +128,7 @@ struct SettingsScreen: View {
         VStack(alignment: .leading, spacing: 0) {
             switch pane {
             case .general:
+                IdentityRows()
                 SettingRow.toggle("Show in Dock", description: "Keep Silvanus in the Dock while it's open.",
                                   isOn: $model.showInDock)
                 SettingRow.toggle("Prompt when a meeting starts",
@@ -205,5 +210,47 @@ struct SettingsScreen: View {
                     .padding(.top, Space.section)
             }
         }
+    }
+}
+
+/// Settings > General's first rows: the user's name and their own email addresses. Each
+/// field saves when Return is pressed or it loses focus.
+struct IdentityRows: View {
+    @Environment(AppModel.self) private var model
+    @State private var name = ""
+    @State private var addresses = ""
+    @FocusState private var focused: Field?
+
+    private enum Field { case name, addresses }
+
+    var body: some View {
+        SettingRow(title: "Your name", description: SettingsPane.nameDescription) {
+            TextField("Your name", text: $name, prompt: Text(model.namePlaceholder))
+                .textFieldStyle(.roundedBorder)
+                .frame(width: Metric.settingFieldWidth)
+                .focused($focused, equals: .name)
+                .onSubmit { model.myName = name }
+                .accessibilityLabel("Your name")
+        }
+        SettingRow(title: "Your email addresses", description: SettingsPane.addressesDescription) {
+            TextField("Your email addresses", text: $addresses, prompt: Text("you@example.com"))
+                .textFieldStyle(.roundedBorder)
+                .frame(width: Metric.settingFieldWidth)
+                .focused($focused, equals: .addresses)
+                .onSubmit { save() }
+                .accessibilityLabel("Your email addresses")
+        }
+        .onAppear {
+            name = model.myName
+            addresses = model.myAddresses
+        }
+        .onChange(of: focused) { old, _ in if old != nil { save() } }
+        .onDisappear(perform: save)
+    }
+
+    private func save() {
+        model.myName = name
+        model.myAddresses = addresses
+        addresses = model.myAddresses
     }
 }

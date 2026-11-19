@@ -20,24 +20,33 @@ enum LocalModelError: LocalizedError {
 
 /// The local model that writes to-dos and summaries: a GGUF file run by llama.cpp on
 /// this Mac's GPU. Nothing is sent anywhere. One request at a time; the model stays
-/// loaded between requests until `unload()`, which gives its memory back.
+/// loaded between requests until `release()`, which gives its memory back, so the
+/// after-call pass loads it once for the to-dos and the summary.
 actor LocalModel {
     static let shared = LocalModel()
 
-    /// One request, start to finish: loads the model file, answers, and gives the memory
-    /// back. What the app's features call; a connector to another model would replace it.
+    /// One request: loads the model file unless it's loaded already, and answers. The model
+    /// stays loaded for the next request; whoever asks calls `release()` when done (the app
+    /// does when its queue of writing jobs is empty). What the app's features call; a
+    /// connector to another model would replace it (`TodoWriter.Ask`).
     @MainActor static func ask(system: String, user: String) async throws -> String {
         guard let file = file() else { throw LocalModelError.noModel }
         try await shared.load(file.url)
-        do {
-            let answer = try await shared.answer(system: system, user: user)
-            await shared.unload()
-            return answer
-        } catch {
-            await shared.unload()
-            throw error
-        }
+        return try await shared.answer(system: system, user: user)
     }
+
+    /// Gives the model's memory back. Safe to call when nothing is loaded.
+    static func release() async {
+        await shared.unload()
+    }
+
+    /// How the last answer went, for `APP_TODOS`: tokens read and written, and the seconds each took.
+    struct Timings: Sendable {
+        var promptTokens = 0, promptSeconds = 0.0, answerTokens = 0, answerSeconds = 0.0
+    }
+    private(set) var lastTimings = Timings()
+    /// How many times a model file was read in, for `APP_TODOS`.
+    private(set) var loads = 0
 
     private var model: OpaquePointer?
     private var loaded: URL?
@@ -70,6 +79,7 @@ actor LocalModel {
         }
         self.model = model
         loaded = url
+        loads += 1
     }
 
     func unload() {
@@ -100,6 +110,8 @@ actor LocalModel {
         guard let context = llama_init_from_model(model, contextParams) else { throw LocalModelError.failed("starting") }
         defer { llama_free(context) }
 
+        let clock = ContinuousClock()
+        let reading = clock.now
         var index = 0
         while index < tokens.count {
             let end = min(index + Int(contextParams.n_batch), tokens.count)
@@ -120,12 +132,21 @@ actor LocalModel {
         llama_sampler_chain_add(sampler, llama_sampler_init_temp(0.2))
         llama_sampler_chain_add(sampler, llama_sampler_init_dist(1))
 
+        let read = reading.duration(to: clock.now)
+        let writing = clock.now
+        var written = 0
+        defer {
+            let wrote = writing.duration(to: clock.now)
+            lastTimings = Timings(promptTokens: tokens.count, promptSeconds: Self.seconds(read),
+                                  answerTokens: written, answerSeconds: Self.seconds(wrote))
+        }
         var bytes: [UInt8] = []
         var piece = [CChar](repeating: 0, count: 256)
         for _ in 0..<maxTokens {
             try Task.checkCancellation()
             var token = llama_sampler_sample(sampler, context, -1)
             if llama_vocab_is_eog(vocab, token) { break }
+            written += 1
             let length = llama_token_to_piece(vocab, token, &piece, Int32(piece.count), 0, true)
             if length > 0 { bytes.append(contentsOf: piece[..<Int(length)].map { UInt8(bitPattern: $0) }) }
             if let onText { onText(String(decoding: bytes, as: UTF8.self)) }
@@ -134,6 +155,10 @@ actor LocalModel {
             }
         }
         return LocalModelText.cleaned(String(decoding: bytes, as: UTF8.self))
+    }
+
+    private static func seconds(_ d: Duration) -> Double {
+        Double(d.components.seconds) + Double(d.components.attoseconds) / 1e18
     }
 
     /// The request in the model's own chat format: Gemma 4's and Gemma 3's are written

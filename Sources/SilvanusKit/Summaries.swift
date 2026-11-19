@@ -5,7 +5,7 @@ import Foundation
 public enum Summaries {
     public static let system = """
         You write a short summary of a meeting from its transcript, for someone who was there. \
-        Use only what was said. Never invent a name, number, date, or decision.
+        Use only what was said. Never invent a name, number, date, or decision. The request says who is who.
 
         Answer in Markdown with these sections, in this order, and nothing else:
 
@@ -22,10 +22,11 @@ public enum Summaries {
         Keep every line short and plain.
         """
 
-    /// The request: the transcript, and the user's own notes when there are any.
-    public static func request(transcript: String, notes: String = "", me: String = "Me") -> String {
-        Todos.request(transcript: transcript, notes: notes, me: me)
-            .replacingOccurrences(of: "The person reading this list is", with: "The person reading this summary is")
+    /// The request: who is who, the user's own notes when there are any, and the transcript.
+    public static func request(transcript: String, notes: String = "", speakers: Todos.Speakers = Todos.Speakers()) -> String {
+        var intro = speakers.intro(reading: "summary")
+        intro.append("Name someone only when the transcript makes clear who it was; otherwise say \"\(speakers.them)\".")
+        return Todos.body(intro: intro, transcript: transcript, notes: notes)
     }
 
     /// The summary in the model's answer: from its first heading on, without code fences
@@ -53,5 +54,65 @@ public enum Summaries {
             ? String(old.dropFirst(last.count)).trimmingCharacters(in: .whitespacesAndNewlines)
             : old
         return rest.isEmpty ? new + "\n" : new + "\n\n" + rest + "\n"
+    }
+}
+
+/// After a call, the to-dos and the summary in one request: the transcript is the longest
+/// part of either request, so the model reads it once instead of twice. Writing either
+/// one on its own (the Meeting menu) still asks `Todos` or `Summaries` alone.
+public enum TodosAndSummary {
+    public static let system = """
+        You read a meeting transcript and write two things for someone who was there: \
+        the to-dos people committed to, and a short summary. Use only what was said. \
+        Never invent a to-do, name, number, date, or decision.
+
+        Answer in Markdown with these sections, in this order, and nothing else:
+
+        ## To-dos
+        - [ ] Owner: what they will do, with the deadline if one was said
+
+        ## Overview
+        Two or three sentences on what the meeting was about and where it ended up.
+
+        ## Decisions
+        - One line per decision that was made.
+
+        ## Open questions
+        - One line per question left unanswered.
+
+        A to-do is something a person said they will do after the meeting, or was asked to do and agreed to. \
+        Ideas, opinions, and things already done are not to-dos. Write each to-do once, short and specific. \
+        If there are no to-dos, write NONE under To-dos. \
+        Leave out Decisions or Open questions when there were none. Don't repeat the to-dos in the other sections. \
+        The request says who is who in the transcript. Name a person only as it says, and only \
+        when the transcript makes clear who it was. Keep every line short and plain.
+        """
+
+    /// The request: who is who, the user's own notes when there are any, and the transcript.
+    public static func request(transcript: String, notes: String = "", speakers: Todos.Speakers = Todos.Speakers()) -> String {
+        var intro = speakers.intro(reading: "page")
+        intro.append("Write \"\(speakers.me)\" as the owner of \(speakers.name.isEmpty ? "the reader" : speakers.name)'s own to-dos. "
+            + "Give a to-do to anyone else by name only when the transcript makes clear who will do it; "
+            + "otherwise write \"\(speakers.them)\" as its owner.")
+        return Todos.body(intro: intro, transcript: transcript, notes: notes)
+    }
+
+    /// The answer split in two: the to-dos (`Todos.parse` of the To-dos section) and the
+    /// summary (`Summaries.parse` of everything after it). Nil when the answer has no
+    /// summary heading, so nothing is saved from an answer that went wrong.
+    public static func parse(_ answer: String) -> (todos: [String], summary: String)? {
+        let lines = answer.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        let isTodoHeading = { (line: String) in
+            line.hasPrefix("## ") && line.dropFirst(3).lowercased().filter(\.isLetter).hasPrefix("todo")
+        }
+        let todoStart = lines.firstIndex(where: isTodoHeading)
+        let summaryStart = lines.indices.first { index in
+            lines[index].hasPrefix("## ") && !isTodoHeading(lines[index]) && index > (todoStart ?? -1)
+        }
+        guard let summaryStart else { return nil }
+        let summary = Summaries.parse(lines[summaryStart...].joined(separator: "\n"))
+        guard !summary.isEmpty else { return nil }
+        let todoLines = lines[(todoStart.map { $0 + 1 } ?? 0)..<summaryStart]
+        return (Todos.parse(todoLines.joined(separator: "\n")), summary)
     }
 }

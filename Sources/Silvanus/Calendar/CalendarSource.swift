@@ -31,7 +31,8 @@ struct CalendarSource {
             },
             events: { from, to in
                 guard EKEventStore.authorizationStatus(for: .event) == .fullAccess else { return [] }
-                let own = ownAddresses(store)
+                // Also the ones typed in Settings or found in the library (AppDefaults).
+                let own = ownAddresses(store).union(AppDefaults.ownAddresses)
                 return store.events(matching: store.predicateForEvents(withStart: from, end: to, calendars: nil)).map { event($0, own: own) }
             },
             accounts: {
@@ -75,17 +76,35 @@ struct CalendarSource {
         })
     }
 
-    /// The user's own addresses: accounts named by an address, and the address on nearly
-    /// every meeting of the last four weeks (`CalendarRules.ownAddress`), since attendee
-    /// lists don't always mark the current user.
+    /// The user's own addresses: accounts named by an address, the calendar new events go
+    /// to when it's named by one (a Google account's main calendar is), and the address on
+    /// nearly every meeting of the last four weeks (`CalendarRules.ownAddress`), since
+    /// attendee lists don't always mark the current user. Only the user's own calendars
+    /// count for that: other people's shared calendars, holidays, and subscriptions are
+    /// full of meetings the user isn't on, and they kept the guess from ever being made.
     private static func ownAddresses(_ store: EKEventStore) -> Set<String> {
-        var own = Set(accountTitles(store).filter { $0.contains("@") }.map { $0.lowercased() })
+        var own = Set(accountTitles(store).filter(isAddress).map { $0.lowercased() })
+        if let main = store.defaultCalendarForNewEvents?.title, isAddress(main) { own.insert(main.lowercased()) }
+        let mine = store.calendars(for: .event).filter(isOwn)
+        guard !mine.isEmpty else { return own }
         let now = Date()
-        let recent = store.events(matching: store.predicateForEvents(withStart: now.addingTimeInterval(-28 * 86_400), end: now, calendars: nil))
+        let recent = store.events(matching: store.predicateForEvents(withStart: now.addingTimeInterval(-28 * 86_400), end: now,
+                                                                     calendars: mine))
         if let guess = CalendarRules.ownAddress(attendeesByEvent: recent.map { ($0.attendees ?? []).compactMap(address) }) {
             own.insert(guess)
         }
         return own
+    }
+
+    /// One of the user's own calendars: in an account, and theirs to change. Not a
+    /// subscription, Birthdays, or a calendar someone else shared read-only.
+    private static func isOwn(_ calendar: EKCalendar) -> Bool {
+        guard let source = calendar.source, [.calDAV, .exchange, .local, .mobileMe].contains(source.sourceType) else { return false }
+        return calendar.allowsContentModifications && calendar.type != .subscription && calendar.type != .birthday
+    }
+
+    private static func isAddress(_ text: String) -> Bool {
+        text.contains("@") && !text.contains(" ")
     }
 
     /// A participant's email address, from its mailto: link or, failing that, its name.

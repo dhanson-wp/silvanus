@@ -40,9 +40,10 @@ public struct Transcript: Codable, Equatable, Sendable {
         self.lines = lines; self.removedEcho = removedEcho; self.engine = engine; self.processedAt = processedAt
     }
 
-    /// The `## Transcript` section: `[04:12] **Sam Rivera:** text`.
+    /// The `## Transcript` section, one paragraph per turn (`TranscriptLayout.paragraphs`):
+    /// `[04:12] **Sam Rivera:** text`.
     public func markdown(me: String, them: String = "Them") -> String {
-        lines.map { "[\(Clock.text($0.start))] **\($0.side == .me ? me : them):** \($0.text)" }
+        TranscriptLayout.paragraphs(lines).map { "[\(Clock.text($0.start))] **\($0.side == .me ? me : them):** \($0.text)" }
             .joined(separator: "\n\n")
     }
 }

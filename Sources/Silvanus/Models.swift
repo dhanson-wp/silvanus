@@ -278,8 +278,10 @@ final class AppModel {
             return
         }
         calendarAccounts = calendar.accounts()
+        // Added to what was found before: a calendar that stops showing an address doesn't
+        // make it someone else's.
         let own = calendar.ownAddresses()
-        if !own.isEmpty { AppDefaults.ownAddresses = own }
+        if !own.isSubset(of: AppDefaults.foundAddresses) { AppDefaults.foundAddresses.formUnion(own) }
         calendarEvents = calendar.events(now.addingTimeInterval(-86_400), now.addingTimeInterval(14 * 86_400))
         if !watchingCalendar {
             watchingCalendar = true
@@ -433,15 +435,15 @@ final class AppModel {
     /// is reported; after a call it's skipped quietly.
     @discardableResult
     func writeTodos(for id: String, asked: Bool) -> Task<Void, Never>? {
+        // After a call, the to-dos and the summary come from one request.
+        guard asked else { return writeAfterCall(for: id) }
         guard todoStatus[id] != .writing else { return todoWork }
         if !asked, !todoModelIsInjected, LocalModel.file() == nil { return nil }
         todoStatus[id] = .writing
-        let earlier = todoWork
-        let work = Task { [weak self] in
-            await earlier?.value
+        return queueModelJob(asked: asked) { [weak self] in
             guard let self else { return }
             do {
-                if let saved = try await TodoWriter.write(id: id, library: library, me: AppDefaults.meName, ask: askModel) {
+                if let saved = try await TodoWriter.write(id: id, library: library, ask: askModel) {
                     todoSaved(saved, for: id)
                 }
                 todoStatus[id] = nil
@@ -450,6 +452,55 @@ final class AppModel {
                 todoStatus[id] = .failed(error.localizedDescription)
             }
             todoRevision += 1
+        }
+    }
+
+    /// After a call: the to-dos and the summary from one request (`AfterCallWriter`), so
+    /// the model reads the transcript once, at utility priority. Skipped quietly without a
+    /// model. The `writeSummary(asked: false)` that follows it finds the summary already
+    /// being written and waits on this instead.
+    @discardableResult
+    func writeAfterCall(for id: String) -> Task<Void, Never>? {
+        guard todoStatus[id] != .writing, summaryStatus[id] != .writing else { return todoWork }
+        if !todoModelIsInjected, LocalModel.file() == nil { return nil }
+        todoStatus[id] = .writing
+        summaryStatus[id] = .writing
+        return queueModelJob(asked: false) { [weak self] in
+            guard let self else { return }
+            do {
+                if let saved = try await AfterCallWriter.write(id: id, library: library, ask: askModel) {
+                    todoSaved(saved.todo, for: id)
+                    if let index = meetings.firstIndex(where: { $0.id == id }) { meetings[index].summary = saved.summary }
+                }
+                todoStatus[id] = nil
+                summaryStatus[id] = nil
+            } catch {
+                print("AFTER-CALL NOTES \(id): \(error.localizedDescription)")
+                todoStatus[id] = .failed(error.localizedDescription)
+                summaryStatus[id] = .failed(error.localizedDescription)
+            }
+            todoRevision += 1
+        }
+    }
+
+    /// Gives the model's memory back once its queue is empty. The self-test counts the calls.
+    @ObservationIgnored var releaseModel: () async -> Void = { await LocalModel.release() }
+    /// Writing jobs queued or running. The model is released when the last one ends.
+    @ObservationIgnored private var modelJobs = 0
+
+    /// Runs `job` after the jobs already queued: one at a time, since the model is large. The
+    /// model stays loaded from one job to the next (after a call: the to-dos, then the summary,
+    /// on one load) and is released when no job is left. After a call the jobs run at utility
+    /// priority, behind what the user is doing; asked from the menu they run at user priority.
+    private func queueModelJob(asked: Bool, _ job: @escaping () async -> Void) -> Task<Void, Never> {
+        let earlier = todoWork
+        modelJobs += 1
+        let work = Task(priority: asked ? .userInitiated : .utility) { [weak self] in
+            await earlier?.value
+            await job()
+            guard let self else { return }
+            modelJobs -= 1
+            if modelJobs == 0 { await releaseModel() }
         }
         todoWork = work
         return work
@@ -476,12 +527,10 @@ final class AppModel {
         guard summaryStatus[id] != .writing else { return todoWork }
         if !asked, !todoModelIsInjected, LocalModel.file() == nil { return nil }
         summaryStatus[id] = .writing
-        let earlier = todoWork
-        let work = Task { [weak self] in
-            await earlier?.value
+        return queueModelJob(asked: asked) { [weak self] in
             guard let self else { return }
             do {
-                if let saved = try await SummaryWriter.write(id: id, library: library, me: AppDefaults.meName, ask: askModel),
+                if let saved = try await SummaryWriter.write(id: id, library: library, ask: askModel),
                    let index = meetings.firstIndex(where: { $0.id == id }) {
                     meetings[index].summary = saved
                 }
@@ -492,8 +541,6 @@ final class AppModel {
             }
             todoRevision += 1
         }
-        todoWork = work
-        return work
     }
 
     /// True when the self-test's model stands in for the file, so a run without one still writes.
@@ -818,6 +865,41 @@ extension AppModel {
         meetings = loaded.meetings
         unreadable = loaded.unreadable
         ownTodo = library.readOwnTodo()
+        learnOwnAddress()
+    }
+
+    /// Adds the address on nearly every meeting in the library to the user's own
+    /// (`Identity.ownAddress`): the fallback for a calendar that never says which is theirs.
+    func learnOwnAddress() {
+        if let guess = Identity.ownAddress(in: meetings.map(\.info)), !AppDefaults.foundAddresses.contains(guess) {
+            AppDefaults.foundAddresses.insert(guess)
+        }
+    }
+
+    /// Settings > General > Your name, as typed. Empty shows Me on transcripts.
+    var myName: String {
+        get { AppDefaults.shared.string(forKey: AppDefaults.meNameKey) ?? "" }
+        set {
+            let name = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            if name != myName { AppDefaults.shared.set(name, forKey: AppDefaults.meNameKey) }
+        }
+    }
+
+    /// What Your name shows before one is typed: the Mac account's name the model is told.
+    var namePlaceholder: String {
+        let name = AppDefaults.userName
+        return name.isEmpty ? "Me" : name
+    }
+
+    /// Settings > General > Your email addresses: the ones in use, separated by commas.
+    /// Typing replaces the found ones; clearing the field goes back to them.
+    var myAddresses: String {
+        get { Identity.text(AppDefaults.ownAddresses) }
+        set {
+            let typed = Set(Identity.addresses(in: newValue))
+            guard typed != AppDefaults.ownAddresses || typed.isEmpty else { return }
+            AppDefaults.typedAddresses = typed.isEmpty ? nil : typed
+        }
     }
 
     private func regroup() {

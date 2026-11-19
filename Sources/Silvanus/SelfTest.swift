@@ -144,6 +144,7 @@ enum SelfTest {
             await checkPlayback()
             await checkSummary(model: model)
             await checkTodos(model: model)
+            await checkIdentity(model: model)
             checkAudio()
             await checkMicRestarts()
             await checkMeetingDetection(model: model)
@@ -933,6 +934,20 @@ enum SelfTest {
               && zip(layout?.blocks ?? [], (layout?.blocks ?? []).dropFirst()).allSatisfy { $0.side != $1.side },
               layout?.blocks.map(\.speaker).joined(separator: ", ") ?? "none")
         check("low-confidence words are found", (layout?.words.filter(TranscriptLayout.isLowConfidence).count ?? 0) == 6)
+        let fragments = Transcript(lines: [
+            TranscriptLine(side: .me, words: [Word(text: "So", start: 0, end: 0.3)]),
+            TranscriptLine(side: .me, words: [Word(text: "Let", start: 1.5, end: 1.7), Word(text: "me", start: 1.8, end: 2)]),
+            TranscriptLine(side: .me, words: [Word(text: "share.", start: 3, end: 3.4)]),
+            TranscriptLine(side: .them, words: [Word(text: "Sure.", start: 4, end: 4.4)]),
+        ], engine: "test")
+        let joined = TranscriptView.Layout(fragments, me: "Me", them: "Them")
+        check("a turn's fragments read as one paragraph, on screen and in transcript.md",
+              joined.blocks.map(\.text) == ["So Let me share.", "Sure."]
+              && fragments.markdown(me: "Me") == "[00:00] **Me:** So Let me share.\n\n[00:04] **Them:** Sure.",
+              joined.blocks.map(\.text).joined(separator: " | "))
+        check("a click on any word of a paragraph finds its time",
+              joined.words.map(\.start) == fragments.lines.flatMap(\.words).map(\.start)
+              && joined.blocks.map(\.firstWord) == [0, 4])
 
         try? model.library.moveToTrash(recorded.id)
         try? model.library.moveToTrash(plain.id)
@@ -1075,6 +1090,29 @@ enum SelfTest {
         check("a missing model is reported, and the list is left alone",
               model.todoStatus[quiet.id] == .failed(LocalModelError.noModel.localizedDescription)
               && model.library.readTodo(id: quiet.id) == Todos.none + "\n")
+        // After a call: the to-dos and the summary from one request, the model released once at the end.
+        var asked: [String] = [], releases = 0
+        let savedRelease = model.releaseModel
+        model.askModel = { system, _ in
+            asked.append(system == TodosAndSummary.system ? "both" : "one")
+            return "## To-dos\n- [ ] Them: send the notes\n\n## Overview\nNothing new.\n"
+        }
+        model.releaseModel = { releases += 1 }
+        let call = Meeting(info: MeetingInfo(id: "selftest-after-call-notes", title: "Weekly sync", start: Date(timeIntervalSince1970: 1_793_968_200)),
+                           transcriptMarkdown: "[00:01] **Me:** Nothing new.")
+        _ = try? model.library.save(call)
+        model.reload()
+        model.writeTodos(for: call.id, asked: false)
+        await model.writeSummary(for: call.id, asked: false)?.value
+        check("after a call, one request writes the to-dos and the summary, and the model is released once",
+              asked == ["both"] && releases == 1 && model.library.readTodo(id: call.id) == "- [ ] Them: send the notes\n"
+              && model.library.readSummary(id: call.id) == "## Overview\nNothing new.\n"
+              && model.todoStatus[call.id] == nil && model.summaryStatus[call.id] == nil,
+              "\(asked), released \(releases) time(s), todo: \(model.library.readTodo(id: call.id) ?? "none")")
+        try? model.library.moveToTrash(call.id)
+        model.reload()
+        model.releaseModel = savedRelease
+        model.askModel = { _, _ in throw LocalModelError.noModel }
         // The To-dos page: every meeting's open to-dos, ticked in place.
         let board = TodoBoard.groups(model.meetings).first { $0.meetingID == meeting.id }
         check("the To-dos page groups a meeting's to-dos under it", board?.items.map(\.done) == [true, false, false],
@@ -1229,6 +1267,75 @@ enum SelfTest {
     /// notes' styling under the meeting header, and never written (bytes and modification
     /// time stay as they were after selecting, copying, and an attempt to type). Then the
     /// open time of a 2,000-line summary. The look is checked by the snapshot run ("summary").
+    /// Who the user is (Settings > General) and what it changes: the address on nearly every
+    /// meeting is found as theirs, typing replaces it, the model is told the name, and a past
+    /// meeting's files are brought up to the new names without losing a tick (`Relabel`).
+    private static func checkIdentity(model: AppModel) async {
+        let start = Date(timeIntervalSince1970: 1_793_975_400)
+        let me = "sam.rivera@acme.test"
+        let invites = [[me, "priya@acme.test"], ["Jordan Lee", me, "jordan@acme.test", "ana@acme.test"], [me, "lee@acme.test"]]
+        let ids = invites.indices.map { "selftest-identity-\($0)" }
+        for (id, attendees) in zip(ids, invites) {
+            _ = try? model.library.save(Meeting(info: MeetingInfo(id: id, title: "Acme sync", start: start.addingTimeInterval(Double(ids.firstIndex(of: id)!) * 86_400),
+                                                                  attendees: attendees)))
+        }
+        AppDefaults.foundAddresses = []
+        model.reload()
+        check("the address on every meeting in the library is found as mine", AppDefaults.ownAddresses == [me],
+              Identity.text(AppDefaults.ownAddresses))
+        check("Settings shows the found address", model.myAddresses == me)
+        let one = model.library.meeting(id: ids[0])!.info, several = model.library.meeting(id: ids[1])!.info
+        check("with me known, a one-on-one's call side is the other person",
+              AppDefaults.speakerNames(one).them == "Priya", AppDefaults.speakerNames(one).them)
+        check("with several invited, the call side is Them", AppDefaults.speakerNames(several).them == "Them",
+              AppDefaults.speakerNames(several).them)
+
+        model.myAddresses = "Sam@Home.test, nope"
+        check("typed addresses replace the found ones", AppDefaults.ownAddresses == ["sam@home.test"] && model.myAddresses == "sam@home.test")
+        model.myAddresses = ""
+        check("clearing the field goes back to the found ones", AppDefaults.ownAddresses == [me] && AppDefaults.typedAddresses == nil)
+
+        check("test runs never use this Mac's account name", AppDefaults.userName.isEmpty && model.namePlaceholder == "Me")
+        model.myName = "  Sam Rivera "
+        check("Your name is saved trimmed and names my side", model.myName == "Sam Rivera" && AppDefaults.meName == "Sam Rivera")
+        let speakers = AppDefaults.speakers(one, me: "Me")
+        let request = Todos.request(transcript: "x", speakers: speakers)
+        check("the model is told my name, and who Them is",
+              request.contains("\"Me\" is Sam Rivera") && request.contains("\"Priya\" is the other person on the call."), request)
+        model.myName = ""
+        check("an empty name shows Me again", AppDefaults.meName == "Me")
+
+        // A meeting written under the old rule: every invitee named on the call side.
+        let past = ids[1]
+        let transcript = Transcript(lines: [
+            TranscriptLine(side: .them, words: [Word(text: "Hello.", start: 0, end: 0.4)]),
+            TranscriptLine(side: .me, words: [Word(text: "So", start: 1, end: 1.2)]),
+            TranscriptLine(side: .me, words: [Word(text: "hi.", start: 2, end: 2.3)]),
+        ], engine: "test")
+        let stale = "Jordan Lee, Jordan, and 1 others"
+        try? model.library.saveTranscript(transcript, markdown: "[00:00] **\(stale):** Hello.\n\n[00:01] **Me:** So\n\n[00:02] **Me:** hi.\n",
+                                          for: past)
+        try? model.library.saveTodo("- [x] \(stale): send the deck\n- [ ] Me: book a room\n- [ ] Typed by me\n",
+                                    written: "- [ ] \(stale): send the deck\n- [ ] Me: book a room\n", for: past)
+        model.reload()
+        if let meeting = model.library.meeting(id: past), let read = model.library.readTranscript(id: past) {
+            let change = Relabel.change(markdown: meeting.transcriptMarkdown, todo: meeting.todo,
+                                        written: model.library.readWrittenTodo(id: past), transcript: read,
+                                        names: AppDefaults.speakerNames(meeting.info))
+            check("relabeling writes transcript.md in paragraphs under today's names",
+                  change.transcript == "[00:00] **Them:** Hello.\n\n[00:01] **Me:** So hi.\n", change.transcript ?? "no change")
+            check("…and moves the stale owner to Them, keeping my tick and my own line",
+                  change.todo == "- [x] Them: send the deck\n- [ ] Me: book a room\n- [ ] Typed by me\n"
+                  && change.written == "- [ ] Them: send the deck\n- [ ] Me: book a room\n", change.todo ?? "no change")
+        } else {
+            check("the past meeting reads back", false)
+        }
+
+        for id in ids { try? model.library.moveToTrash(id) }
+        AppDefaults.foundAddresses = []
+        model.reload()
+    }
+
     private static func checkSummary(model: AppModel) async {
         guard let main = NSApp.windows.first(where: { $0.canBecomeMain && !$0.isSheet }) else {
             check("the main window is open for the Summary checks", false)

@@ -67,24 +67,57 @@ extension AppDefaults {
     /// True once Home's model card was put away: by Not Now, or because a model is in place.
     static let modelSetupHiddenKey = "summaries.setupHidden"
 
-    /// The name the transcript shows for the mic side. "Me" until a name is set.
+    /// The name the transcript shows for the mic side: the name set in Settings > General,
+    /// or "Me" until one is set.
     static var meName: String {
         let name = shared.string(forKey: meNameKey)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return name.isEmpty ? "Me" : name
     }
 
-    static let ownAddressesKey = "calendar.ownAddresses"
+    /// The user's real name, which the model is told: the one set in Settings > General, else
+    /// this Mac's account name. Empty in test runs until one is set, so no real name shows up.
+    static var userName: String {
+        let name = shared.string(forKey: meNameKey)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !name.isEmpty || isTest { return name }
+        return NSFullUserName().trimmingCharacters(in: .whitespacesAndNewlines)
+    }
 
-    /// The user's own email addresses: their calendar accounts that are addresses, saved
-    /// whenever the calendars are read. They're left off a transcript's call side.
-    static var ownAddresses: Set<String> {
+    /// The addresses Silvanus found on its own: the calendar's (`CalendarSource.ownAddresses`)
+    /// and the library's (`Identity.ownAddress`). Each refresh adds to them.
+    static let ownAddressesKey = "calendar.ownAddresses"
+    /// The addresses typed in Settings > General. Once set, they're used instead of the found ones.
+    static let typedAddressesKey = "identity.addresses"
+
+    static var foundAddresses: Set<String> {
         get { Set(shared.stringArray(forKey: ownAddressesKey) ?? []) }
         set { shared.set(newValue.sorted(), forKey: ownAddressesKey) }
     }
 
+    /// The addresses typed in Settings; nil until something is typed. Clearing the field
+    /// goes back to the found ones.
+    static var typedAddresses: Set<String>? {
+        get { shared.stringArray(forKey: typedAddressesKey).map(Set.init) }
+        set {
+            if let newValue, !newValue.isEmpty { shared.set(newValue.sorted(), forKey: typedAddressesKey) }
+            else { shared.removeObject(forKey: typedAddressesKey) }
+        }
+    }
+
+    /// The user's own email addresses: the ones typed in Settings, else the ones found.
+    /// They're left off a transcript's call side.
+    static var ownAddresses: Set<String> {
+        typedAddresses ?? foundAddresses
+    }
+
     /// The names a meeting's transcript shows for its two sides.
     static func speakerNames(_ info: MeetingInfo, me: String = meName) -> (me: String, them: String) {
-        SpeakerNames.resolve(info: info, defaultMe: me, ownAddresses: ownAddresses)
+        SpeakerNames.resolve(info: info, defaultMe: me, ownAddresses: ownAddresses, myName: userName)
+    }
+
+    /// Who is who in a meeting's transcript, for the model that writes to-dos and summaries.
+    static func speakers(_ info: MeetingInfo, me: String = meName) -> Todos.Speakers {
+        let names = speakerNames(info, me: me)
+        return Todos.Speakers(me: names.me, name: userName, them: names.them)
     }
 
     static var appearance: AppearanceChoice {

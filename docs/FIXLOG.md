@@ -12,3 +12,9 @@ Cause: three things. Headphones still leak a little (here about 34 dB under the 
 Fix: the leak is silenced in the audio before the speech model hears my side (`EchoCleanup.bleedFrames`, `AfterCall.split`); levels are measured on the speech band (`HighPass`); `SpeechLevels` carries part-frames over between reads. On that call the mic side went from 12% off to 7% against a reference transcript.
 Rule: clean the audio before the speech model, not its words after. Measure levels on the speech band. Never assume a file read fills the buffer.
 
+
+## 2026-11-18 Call notes named the wrong people
+Symptom: the call side of a transcript was labeled with the invite list ("Sam Rivera and Priya Natarajan", or "Priya, Jordan, and 17 others"), including the user themselves, and the model gave most to-dos to that label. A one-on-one went to an invitee who never joined.
+Cause: the user's own address was never found. No account was named by an address, and the address guess counted every calendar on the Mac; other people's shared calendars, holidays, and subscriptions can keep the user's address under the four in five meetings it needs (likely, not observed: reading the calendar from a check would ask for access). With no own address, the user stayed on the call side; and naming that side from the invite list guessed who spoke.
+Fix: the guess counts only the user's own calendars, also takes the main calendar's title when it's an address, and falls back to the address on nearly every meeting in the library (`Identity.ownAddress`). Settings > General shows and edits the name and addresses. The call side is named only when exactly one other person was invited; otherwise it's Them, and the model is told who Me is and that Them may be several people. `APP_RELABEL` brings past meetings up to the new names.
+Rule: never name a speaker from an invite list unless there's only one other person on it. Count only the user's own calendars when guessing who they are.

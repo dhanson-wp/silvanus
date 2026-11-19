@@ -18,8 +18,8 @@ Every word Silvanus puts on screen. One name per idea.
 | Transcribing | The after-call pass that turns audio into the transcript | Processing, Analyzing |
 | Summary | The view holding agent notes and, for imported meetings, the Granola summary | AI notes, Overview |
 | Agent notes | Text agents write into a meeting through the MCP server | AI summary |
-| Me | The microphone side of a meeting; shown as my name | You, Mic, Host |
-| Them | The call-audio side, before speakers are named, when the meeting has no other attendees to name it by | Others, Remote, System |
+| Me | The microphone side of a meeting; shown as Your name once it's set | You, Mic, Host |
+| Them | The call-audio side, before speakers are named, unless exactly one other person was invited (then it's their name). It may be several people | Others, Remote, System, "Priya, Jordan, and 3 others" |
 | Speaker | One voice in the call audio, named or numbered | Participant, Voice (in labels) |
 | Name Speakers | Assign names to the voices in a meeting | Identify, Label |
 | Recording controls | The small floating bar shown for the whole recording, whichever app is in front: the grip, the state and time, five level bars, Pause/Resume, and Stop. Its VoiceOver name is "Silvanus recording controls" | Recording pill, toolbar, HUD, Recording bar |
@@ -87,6 +87,8 @@ Every word Silvanus puts on screen. One name per idea.
 | No summary yet | The Summary view before a meeting has one | Nothing here |
 | No transcript yet | The Transcript view before a meeting has one | No captions |
 | Settings | The panes that open inside the main window (⌘,): General, Appearance, Calendar, About, Transcription, Summaries | Preferences, Options |
+| Your name | The first General row: a field for the name the transcript shows for your side and the model that writes to-dos is told; empty shows Me, and the field's placeholder is this Mac's account name. Description: "Names your side of transcripts and to-dos. Empty shows Me." | Display name, Username, Me name |
+| Your email addresses | The second General row: your own addresses, separated by commas, so you're never named as the call side. Filled in from your calendar and meetings until you type your own; clearing it goes back to those. Description: "Keeps you off the other side of a call. Separate with commas." | Accounts, Emails, Identities |
 | Show in Dock | The General switch that keeps Silvanus's icon in the Dock | Dock icon |
 | Prompt when a meeting starts | The General switch (on by default) that shows Meeting detected when a call app starts using the microphone; its description reads "When a call app starts using the microphone, offer to start recording." | Auto-detect meetings, Meeting notifications |
 | Stop when the call ends | The General switch (on by default) that stops a recording started during a call once the call app stops using audio, after the Call ended countdown; never for Quick Note. Its description reads "When the call app stops using audio, stop recording after a short countdown." with the footnote "Needs the Mac's per-app audio list; without it, waits for the call app to quit." | Auto-stop, End with call |

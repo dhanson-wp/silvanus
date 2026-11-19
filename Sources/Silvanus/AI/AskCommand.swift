@@ -9,7 +9,9 @@ import SilvanusKit
 /// file's text after the question. Touches no meetings.
 ///
 ///   APP_STORE=<dir> APP_MODEL_FILE=<gguf> APP_TODOS=<meeting id> Silvanus
-/// writes that meeting's to-do list from its transcript, prints it, and quits.
+/// writes that meeting's to-do list from its transcript, prints it, and quits. APP_SUMMARY=1
+/// adds the summary on the same load; APP_AFTER_CALL=1 writes both from one request instead,
+/// as after a call. Each prints its timings.
 ///
 ///   APP_STORE=<dir> APP_MODEL_DOWNLOAD=small Silvanus     (or 12b)
 /// downloads that model into <dir>/models with the app's downloader, printing its
@@ -56,7 +58,9 @@ enum AskCommand {
     }
 
     /// APP_STORE=<dir> APP_MODEL_FILE=<gguf> APP_TODOS=<meeting id>: writes that meeting's
-    /// to-dos from its transcript with the model, prints them, and quits.
+    /// to-dos from its transcript with the model, prints them, and quits. APP_SUMMARY=1 then
+    /// writes its summary too, on the same load, as the after-call pass does. Prints how long
+    /// the load, each request's reading and writing, and the whole run took.
     private static func todos(_ id: String) -> Int32 {
         setvbuf(stdout, nil, _IOLBF, 0)
         guard Store.isOverridden else {
@@ -64,23 +68,44 @@ enum AskCommand {
             return 1
         }
         var code: Int32?
-        Task {
+        Task(priority: .utility) {
+            let clock = ContinuousClock()
+            let started = clock.now
+            func at() -> String { seconds(started.duration(to: clock.now)) }
+            func timings(_ label: String) async {
+                let t = await LocalModel.shared.lastTimings
+                print(String(format: "TIMING %@ read %d tokens in %.1f s, wrote %d in %.1f s", label,
+                             t.promptTokens, t.promptSeconds, t.answerTokens, t.answerSeconds))
+            }
             do {
-                let started = Date()
-                let saved = try await TodoWriter.write(id: id, library: MeetingLibrary(root: Store.root), me: AppDefaults.meName) {
-                    try await LocalModel.ask(system: $0, user: $1)
+                let library = MeetingLibrary(root: Store.root)
+                let ask: TodoWriter.Ask = { try await LocalModel.ask(system: $0, user: $1) }
+                if ProcessInfo.processInfo.environment["APP_AFTER_CALL"] != nil {
+                    // As after a call: both from one request.
+                    let both = try await AfterCallWriter.write(id: id, library: library, ask: ask)
+                    await timings("to-dos and summary")
+                    print("AFTER-CALL done at \(at()) s")
+                    print(both.map { $0.todo + "\n" + $0.summary } ?? "no transcript")
+                    await LocalModel.release()
+                    print("TIMING model loaded \(await LocalModel.shared.loads) time(s); whole run \(at()) s")
+                    code = both == nil ? 1 : 0
+                    return
                 }
-                print("TODOS done in \(Int(Date().timeIntervalSince(started))) s")
+                let saved = try await TodoWriter.write(id: id, library: library, ask: ask)
+                await timings("to-dos")
+                print("TODOS done at \(at()) s")
                 print(saved ?? "no transcript")
                 if saved != nil, ProcessInfo.processInfo.environment["APP_SUMMARY"] != nil {
-                    let summary = try await SummaryWriter.write(id: id, library: MeetingLibrary(root: Store.root), me: AppDefaults.meName) {
-                        try await LocalModel.ask(system: $0, user: $1)
-                    }
-                    print("SUMMARY done at \(Int(Date().timeIntervalSince(started))) s")
+                    let summary = try await SummaryWriter.write(id: id, library: library, ask: ask)
+                    await timings("summary")
+                    print("SUMMARY done at \(at()) s")
                     print(summary ?? "no transcript")
                 }
+                await LocalModel.release()
+                print("TIMING model loaded \(await LocalModel.shared.loads) time(s); whole run \(at()) s")
                 code = saved == nil ? 1 : 0
             } catch {
+                await LocalModel.release()
                 print("TODOS FAIL \(error.localizedDescription)")
                 code = 1
             }
@@ -130,7 +155,7 @@ enum AskCommand {
         return code ?? 1
     }
 
-    private static func seconds(_ d: Duration) -> String {
+    nonisolated private static func seconds(_ d: Duration) -> String {
         String(format: "%.1f", Double(d.components.seconds) + Double(d.components.attoseconds) / 1e18)
     }
 }

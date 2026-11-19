@@ -114,28 +114,68 @@ func speakerNames() {
     #expect(blank.me == "Jordan Lee" && blank.them == "Them")
 }
 
-@Test("The call side is named for the meeting's other attendees until speakers are named")
+@Test("The call side is named only when exactly one other person is on the invite")
 func speakerNamesFromAttendees() {
     let start = Date(timeIntervalSince1970: 1_700_000_000)
-    func them(_ attendees: [String], me: String = "Me", own: Set<String> = [], speakers: [String: String] = [:]) -> String {
+    func them(_ attendees: [String], me: String = "Me", name: String = "", own: Set<String> = [],
+              speakers: [String: String] = [:]) -> String {
         SpeakerNames.resolve(info: MeetingInfo(title: "Acme kickoff", start: start, attendees: attendees, speakers: speakers),
-                             defaultMe: me, ownAddresses: own).them
+                             defaultMe: me, ownAddresses: own, myName: name).them
     }
     #expect(them(["Priya Natarajan"]) == "Priya Natarajan")
     #expect(them(["priya.natarajan@acme.test"]) == "Priya Natarajan")
-    #expect(them(["jordan_lee@acme.test", "sam@acme.test"]) == "Jordan Lee and Sam")
-    #expect(them(["Priya Natarajan", "Jordan Lee", "Sam Rivera"]) == "Priya Natarajan, Jordan Lee, and Sam Rivera")
-    #expect(them(["Ana", "Ben", "Cy", "Dee", "Eli"]) == "Ana, Ben, and 3 others")
-    // I'm left out: by my calendar account's address, or by my name.
+    // Several people invited: the invite doesn't say who came or who spoke.
+    #expect(them(["jordan_lee@acme.test", "priya@acme.test"]) == "Them")
+    #expect(them(["Priya Natarajan", "Jordan Lee", "Ana Okafor", "Ben", "Cy"]) == "Them")
+    // I'm left out: by my own address, by the name an own address spells, by the
+    // transcript's name for me, or by my name from Settings.
     #expect(them(["sam.rivera@acme.test", "priya@acme.test"], own: ["Sam.Rivera@acme.test"]) == "Priya")
+    #expect(them(["Sam Rivera", "priya@acme.test"], own: ["sam.rivera@acme.test"]) == "Priya")
     #expect(them(["sam.rivera@acme.test", "priya@acme.test"], me: "Sam Rivera") == "Priya")
-    #expect(them(["Sam Rivera", "Priya"], me: "Sam Rivera") == "Priya")
+    #expect(them(["Sam Rivera", "Priya"], name: "Sam Rivera") == "Priya")
+    // Without knowing who I am, two names are two other people.
+    #expect(them(["sam.rivera@acme.test", "priya@acme.test"]) == "Them")
     // The same person twice counts once.
     #expect(them(["Priya", "priya@acme.test"]) == "Priya")
     // Nobody else, or a name the meeting already has: those win.
     #expect(them([]) == "Them")
     #expect(them(["sam.rivera@acme.test"], me: "Sam Rivera") == "Them")
-    #expect(them(["priya@acme.test"], speakers: ["them": "Acme team"]) == "Acme team")
+    #expect(them(["priya@acme.test", "jordan@acme.test"], speakers: ["them": "Acme team"]) == "Acme team")
+}
+
+@Test("One side's lines join into a paragraph while its pauses are short")
+func paragraphsJoinShortPauses() {
+    let lines = [
+        line(.me, "So", at: 0), line(.me, "Let me", at: 1.5), line(.me, "share my screen.", at: 4),
+        // A long pause starts a new paragraph, though the same side speaks.
+        line(.me, "Okay.", at: 20),
+        line(.them, "Sounds good.", at: 22),
+        // The call side's line started before mine ended: still one turn each.
+        line(.me, "Next is pricing.", at: 23), line(.me, "Then shipping.", at: 25),
+    ]
+    let paragraphs = TranscriptLayout.paragraphs(lines)
+    #expect(paragraphs.map(\.text) == ["So Let me share my screen.", "Okay.", "Sounds good.", "Next is pricing. Then shipping."])
+    #expect(paragraphs.map(\.side) == [.me, .me, .them, .me])
+    #expect(paragraphs.map(\.start) == [0, 20, 22, 23])
+}
+
+@Test("A paragraph that has run a minute ends at its next line")
+func paragraphsBreakLongTurns() {
+    let lines = (0..<20).map { line(.them, "We talked about the plan.", at: Double($0) * 5) }
+    let paragraphs = TranscriptLayout.paragraphs(lines)
+    #expect(paragraphs.count == 2)
+    #expect(paragraphs.map(\.start) == [0, 65])
+    #expect(paragraphs.flatMap(\.words).count == lines.flatMap(\.words).count)
+}
+
+@Test("Paragraphs keep every word in order, so a click on any word still finds its time")
+func paragraphsKeepWords() {
+    let lines = [line(.me, "So", at: 0), line(.them, "Yes.", at: 0.5), line(.me, "Let me", at: 1), line(.me, "share.", at: 2)]
+    let t = Transcript(lines: lines, engine: "test")
+    let blocks = TranscriptLayout.blocks(t, me: "Me")
+    #expect(TranscriptLayout.words(blocks) == lines.flatMap(\.words))
+    #expect(blocks.map(\.firstWord) == [0, 1, 2])
+    #expect(t.markdown(me: "Sam Rivera") == "[00:00] **Sam Rivera:** So\n\n[00:00] **Them:** Yes.\n\n[00:01] **Sam Rivera:** Let me share.")
 }
 
 @Test("Times read aloud", arguments: [(0.0, "0 seconds"), (1, "1 second"), (14.9, "14 seconds"), (60, "1 minute"),

@@ -20,19 +20,16 @@ public enum TranscriptLayout {
         public var text: String { words.map(\.text).joined(separator: " ") }
     }
 
-    /// The transcript's turns. `me` and `them` are the names shown for the two sides.
-    /// Lines with no words are skipped.
+    /// The transcript's paragraphs: one block per paragraph (`paragraphs(_:)`), under its
+    /// side's name. `me` and `them` are the names shown for the two sides. Lines with no
+    /// words are skipped.
     public static func blocks(_ t: Transcript, me: String, them: String = "Them") -> [Block] {
         var blocks: [Block] = []
         var count = 0
-        for line in t.lines where !line.words.isEmpty {
-            if let last = blocks.last, last.side == line.side {
-                blocks[blocks.count - 1].words += line.words
-            } else {
-                blocks.append(Block(id: blocks.count, side: line.side, speaker: line.side == .me ? me : them,
-                                    words: line.words, firstWord: count))
-            }
-            count += line.words.count
+        for paragraph in paragraphs(t.lines) {
+            blocks.append(Block(id: blocks.count, side: paragraph.side, speaker: paragraph.side == .me ? me : them,
+                                words: paragraph.words, firstWord: count))
+            count += paragraph.words.count
         }
         return blocks
     }
@@ -49,6 +46,31 @@ public enum TranscriptLayout {
     /// The transcript's length: where its last word ends.
     public static func duration(_ t: Transcript) -> TimeInterval {
         t.lines.reduce(0) { max($0, $1.end) }
+    }
+}
+
+extension TranscriptLayout {
+    /// A pause longer than this between one side's lines starts a new paragraph.
+    public static let paragraphPause: TimeInterval = 8
+    /// A paragraph that has run this long ends at its next line.
+    public static let paragraphLength: TimeInterval = 60
+
+    /// The lines as paragraphs, for the Transcript page and `transcript.md`: one side's
+    /// consecutive lines join while the pause between them is short (`paragraphPause`),
+    /// so a turn reads as one paragraph, not a row of fragments ("So", "Let me"). A
+    /// paragraph that has run a minute ends at its next line, so a long turn still breaks
+    /// up. Lines with no words are skipped; the words keep their order.
+    public static func paragraphs(_ lines: [TranscriptLine]) -> [TranscriptLine] {
+        var out: [TranscriptLine] = []
+        for line in lines where !line.words.isEmpty {
+            if let last = out.last, last.side == line.side,
+               line.start - last.end <= paragraphPause, last.end - last.start < paragraphLength {
+                out[out.count - 1].words += line.words
+            } else {
+                out.append(line)
+            }
+        }
+        return out
     }
 }
 
@@ -123,26 +145,37 @@ extension TranscriptLayout {
 
 /// The names the transcript shows for its two sides.
 public enum SpeakerNames {
+    /// What the call side is called when it isn't one known person.
+    public static let them = "Them"
+
     /// The meeting's own names win (`speakers["me"]`, `speakers["them"]`, when not blank).
-    /// Otherwise the mic side is `defaultMe`, and the call side is the other attendees
-    /// ("Priya and Jordan"), or "Them" when there are none. `ownAddresses` are the user's
-    /// own email addresses (their calendar accounts), so they're never on the call side.
-    public static func resolve(info: MeetingInfo, defaultMe: String,
-                               ownAddresses: Set<String> = []) -> (me: String, them: String) {
+    /// Otherwise the mic side is `defaultMe`, and the call side is named only when exactly
+    /// one other person is on the invite ("Priya Natarajan"); with several, or nobody, it's
+    /// "Them": the invite says who was asked, not who came or who spoke. `ownAddresses`
+    /// and `myName` are the user's (Settings > General), so they're never on the call side.
+    public static func resolve(info: MeetingInfo, defaultMe: String, ownAddresses: Set<String> = [],
+                               myName: String = "") -> (me: String, them: String) {
         func name(_ key: Side) -> String? {
             let value = info.speakers[key.rawValue]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             return value.isEmpty ? nil : value
         }
         let me = name(.me) ?? defaultMe
-        let them = name(.them) ?? others(info.attendees, me: me, ownAddresses: ownAddresses) ?? "Them"
+        let them = name(.them) ?? onlyOther(info.attendees, me: [me, myName], ownAddresses: ownAddresses) ?? Self.them
         return (me, them)
     }
 
-    /// The attendees other than the user, as one label: "Priya", "Priya and Jordan",
-    /// "Priya, Jordan, and Sam", "Priya, Jordan, and 3 others". Nil when nobody else is there.
-    public static func others(_ attendees: [String], me: String, ownAddresses: Set<String> = []) -> String? {
+    /// The one other person on the invite, by name; nil when there are several, or nobody.
+    public static func onlyOther(_ attendees: [String], me: [String], ownAddresses: Set<String> = []) -> String? {
+        let people = others(attendees, me: me, ownAddresses: ownAddresses)
+        return people.count == 1 ? people[0] : nil
+    }
+
+    /// The attendees other than the user, by name, each once. The user is any of
+    /// `ownAddresses`, a name in `me`, or the name an own address spells
+    /// ("sam.rivera@…" is "Sam Rivera").
+    public static func others(_ attendees: [String], me: [String], ownAddresses: Set<String> = []) -> [String] {
         let own = Set(ownAddresses.map { $0.lowercased() })
-        let myKey = key(me)
+        let myKeys = Set((me + ownAddresses.map(personName)).map(key).filter { !$0.isEmpty })
         var seen = Set<String>()
         var names: [String] = []
         for attendee in attendees {
@@ -150,16 +183,10 @@ public enum SpeakerNames {
             guard !raw.isEmpty, !own.contains(raw.lowercased()) else { continue }
             let name = personName(raw)
             let k = key(name)
-            guard !k.isEmpty, k != myKey, seen.insert(k).inserted else { continue }
+            guard !k.isEmpty, !myKeys.contains(k), seen.insert(k).inserted else { continue }
             names.append(name)
         }
-        switch names.count {
-        case 0: return nil
-        case 1: return names[0]
-        case 2: return "\(names[0]) and \(names[1])"
-        case 3: return "\(names[0]), \(names[1]), and \(names[2])"
-        default: return "\(names[0]), \(names[1]), and \(names.count - 2) others"
-        }
+        return names
     }
 
     /// A person's name from a calendar attendee: the name itself, or for an email address,

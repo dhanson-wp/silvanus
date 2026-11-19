@@ -27,11 +27,30 @@ import Testing
 
     @Test("The request carries who is reading, their notes, and the transcript")
     func request() {
-        let text = Todos.request(transcript: "[00:01] **Sam Rivera:** I'll send it.\n", notes: "Plan due Friday\n", me: "Sam Rivera")
+        let text = Todos.request(transcript: "[00:01] **Sam Rivera:** I'll send it.\n", notes: "Plan due Friday\n",
+                                 speakers: Todos.Speakers(me: "Sam Rivera", name: "Sam Rivera"))
         #expect(text.contains("The person reading this list is Sam Rivera."))
         #expect(text.contains("Plan due Friday"))
         #expect(text.hasSuffix("**Sam Rivera:** I'll send it."))
         #expect(!Todos.request(transcript: "x", notes: "  \n").contains("own notes"))
+    }
+
+    @Test("The request says who Me is, that Them may be several people, and when to name an owner")
+    func requestSaysWhoIsWho() {
+        let text = Todos.request(transcript: "x", speakers: Todos.Speakers(me: "Me", name: "Sam Rivera"))
+        #expect(text.contains("The person reading this list is Sam Rivera."))
+        #expect(text.contains("\"Me\" is Sam Rivera. When someone says Sam or Sam Rivera, they mean \"Me\""))
+        #expect(text.contains("marked \"Them\". That may be one person or several"))
+        #expect(text.contains("Write \"Me\" as the owner of Sam Rivera's own to-dos."))
+        #expect(text.contains("by name only when the transcript makes clear who will do it; otherwise write \"Them\""))
+        // One other person invited: they're the call side.
+        let one = Todos.request(transcript: "x", speakers: Todos.Speakers(me: "Me", name: "Sam Rivera", them: "Priya Natarajan"))
+        #expect(one.contains("\"Priya Natarajan\" is the other person on the call."))
+        #expect(!one.contains("several"))
+        // No name known: the reader is the Me side; a name that is the label isn't said twice.
+        #expect(Todos.request(transcript: "x").contains("The person reading this list is the one marked \"Me\""))
+        #expect(!Todos.request(transcript: "x", speakers: Todos.Speakers(me: "Sam Rivera", name: "Sam Rivera"))
+            .contains("one person, not two"))
     }
 
     @Test("A first list, or one I never touched, is replaced by the new answer")

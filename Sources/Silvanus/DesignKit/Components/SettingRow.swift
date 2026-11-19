@@ -71,4 +71,6 @@ extension SettingRow where Control == AnyView {
 extension Metric {
     /// KIT.md "Settings", Setting row: rows repeat every 56.
     static let settingRowPitch: CGFloat = 56
+    /// A text field in a setting row (Settings > General > Your name).
+    static let settingFieldWidth: CGFloat = 200
 }

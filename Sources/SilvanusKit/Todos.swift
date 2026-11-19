@@ -15,13 +15,67 @@ public enum Todos {
         Answer with one line per to-do and nothing else, in this form:
         - [ ] Owner: what they will do, with the deadline if one was said
 
-        Use the speaker's name as the owner. Write each to-do once, short and specific. \
+        The request says who is who in the transcript. Name an owner only as it says, and only \
+        when the transcript makes clear who will do it. Write each to-do once, short and specific. \
         If there are no to-dos, answer with exactly: NONE
         """
 
-    /// The request: the transcript, and the user's own notes when there are any.
-    public static func request(transcript: String, notes: String = "", me: String = "Me") -> String {
-        var parts = ["The person reading this list is \(me)."]
+    /// How the transcript names people, so the request can tell the model who is who.
+    public struct Speakers: Equatable, Sendable {
+        /// The mic side's label: "Me", or the user's name when they set one.
+        public var me: String
+        /// The user's real name; empty when it isn't known.
+        public var name: String
+        /// The call side's label: the one other person's name, or "Them".
+        public var them: String
+
+        public init(me: String = "Me", name: String = "", them: String = SpeakerNames.them) {
+            self.me = me
+            self.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            self.them = them
+        }
+
+        /// Who is who, for the model. `reading` is what the user will read ("list", "summary").
+        func intro(reading: String) -> [String] {
+            var lines: [String] = []
+            let sameName = Self.key(name) == Self.key(me)
+            if name.isEmpty {
+                lines.append("The person reading this \(reading) is the one marked \"\(me)\" in the transcript.")
+            } else {
+                lines.append("The person reading this \(reading) is \(name).")
+                if !sameName {
+                    let first = name.split(separator: " ").first.map(String.init) ?? name
+                    let called = first == name ? name : "\(first) or \(name)"
+                    lines.append("In the transcript, \"\(me)\" is \(name). When someone says \(called), they mean \"\(me)\": "
+                        + "one person, not two.")
+                }
+            }
+            if them == SpeakerNames.them {
+                lines.append("Everyone else on the call is marked \"\(them)\". That may be one person or several, "
+                    + "and the transcript doesn't say which of them is speaking.")
+            } else {
+                lines.append("\"\(them)\" is the other person on the call.")
+            }
+            return lines
+        }
+
+        private static func key(_ text: String) -> String {
+            text.lowercased().filter(\.isLetter)
+        }
+    }
+
+    /// The request: who is who, the user's own notes when there are any, and the transcript.
+    public static func request(transcript: String, notes: String = "", speakers: Speakers = Speakers()) -> String {
+        var intro = speakers.intro(reading: "list")
+        intro.append("Write \"\(speakers.me)\" as the owner of \(speakers.name.isEmpty ? "the reader" : speakers.name)'s own to-dos. "
+            + "Give a to-do to anyone else by name only when the transcript makes clear who will do it; "
+            + "otherwise write \"\(speakers.them)\" as its owner.")
+        return body(intro: intro, transcript: transcript, notes: notes)
+    }
+
+    /// The intro, then the notes when there are any, then the transcript.
+    static func body(intro: [String], transcript: String, notes: String) -> String {
+        var parts = [intro.joined(separator: " ")]
         let trimmedNotes = notes.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedNotes.isEmpty { parts.append("Their own notes from the meeting:\n\n\(trimmedNotes)") }
         parts.append("The transcript:\n\n\(transcript.trimmingCharacters(in: .whitespacesAndNewlines))")
