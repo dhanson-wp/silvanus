@@ -253,3 +253,20 @@ func paragraphLinks() {
     #expect(linked.map(\.1) == [40, 41, 42, 43, 44])
     #expect(TranscriptLayout.wordIndex(link: URL(string: "https://example.com/3")!) == nil)
 }
+
+@Test("A call voice's block carries its key; voices named the same share the first key")
+func blocksCarryVoiceKeys() {
+    func voice(_ text: String, at start: TimeInterval, _ key: String) -> TranscriptLine {
+        var l = line(.them, text, at: start); l.speaker = key; return l
+    }
+    let t = Transcript(lines: [
+        line(.me, "Thanks for joining.", at: 0),
+        voice("Sounds good.", at: 3, "s1"),
+        voice("Two questions.", at: 20, "s2"),
+        voice("And a third.", at: 40, "s3"),
+        line(.them, "Bye.", at: 60),
+    ], engine: "test")
+    let blocks = TranscriptLayout.blocks(t, me: "Me", speakers: ["s1": "Sam Rivera", "s3": "Sam Rivera"])
+    #expect(blocks.map(\.key) == [nil, "s1", "s2", "s1", nil])
+    #expect(blocks.map(\.speaker) == ["Me", "Sam Rivera", "Speaker 2", "Sam Rivera", "Them"])
+}

@@ -4,7 +4,8 @@ import SwiftUI
 /// The canvas for the open meeting, by the view pill's mode. Summary and My notes start with
 /// the meeting header (title and chips). On My notes the header is the top of the notes'
 /// scroll content (NotesCanvas); Summary is SummaryView (read-only, same header); Transcript
-/// is TranscriptView, without the header.
+/// is TranscriptView, without the header. Summary and Transcript start with the Name speakers
+/// card while a call voice needs a name (`MeetingSpeakers`).
 struct MeetingPage: View {
     @Environment(AppModel.self) private var model
     let meeting: Meeting?
@@ -15,7 +16,11 @@ struct MeetingPage: View {
         if let meeting {
             switch model.canvasMode {
             case .summary:
-                SummaryView(meeting: meeting, header: AnyView(header(meeting)))
+                VStack(spacing: 0) {
+                    // The Name speakers card, when a voice needs a name; Retry is on Transcript.
+                    MeetingSpeakers(meeting: meeting, showsRetry: false)
+                    SummaryView(meeting: meeting, header: AnyView(header(meeting)))
+                }
             case .notes:
                 NotesCanvas(meeting: meeting, documents: documents,
                             header: model.referenceStage ? nil : AnyView(header(meeting)))

@@ -4,7 +4,7 @@ The meeting screen layout comes from `design/KIT.md`. It follows the notes canva
 
 The transcription engine (Parakeet through FluidAudio) and the bleed cleanup are proven first, in a command-line prototype. Stories that depend on that result say `Depends: engine spike`.
 
-Snapshot pages: `meeting-notes`, `meeting-transcript`, `meeting-summary`, `recording-bar`, `menubar-menu`, `call-prompt`, `name-speakers`, `sidebar-filters`, `search`, `settings-recording`, `settings-transcription`, `settings-summaries`, `settings-calendar`, `home`, `todos`, `meeting-chat`, `settings-agents`, `settings-storage`, `import-granola`, `onboarding-permissions`, `empty-library`.
+Snapshot pages: `meeting-notes`, `meeting-transcript`, `meeting-summary`, `recording-bar`, `menubar-menu`, `call-prompt`, `name-speakers`, `sidebar-filters`, `search`, `settings-recording`, `settings-transcription`, `settings-summaries`, `settings-calendar`, `home`, `todos`, `meeting-chat`, `settings-agents`, `settings-speakers`, `settings-storage`, `import-granola`, `onboarding-permissions`, `empty-library`.
 
 ## M1 Record and read
 One call, recorded and transcribed on this Mac, readable the same day, and still there after a restart.
@@ -239,18 +239,21 @@ Depends: S-005, engine spike
 Acceptance:
 - [unit] Diarization runs in windows, so a 2-hour call doesn't run out of memory.
 - [snap] Each voice has its own color dot in the transcript.
-- [self] If speakers can't be separated, the meeting says so and offers Retry, never a silent fallback.
-Status: todo
+- [self] If speakers can't be separated, the meeting says so ("Speakers couldn't be told apart") and offers Retry, never a silent fallback.
+- [self] Meeting > Find Speakers (⌥⌘S) splits an older meeting's call audio again, keeping the names I gave.
+Status: in progress
+Note: each meeting's voices (embeddings and where each voice spoke) are in its own `voices.json`; the transcript keeps a voice key per line. Tell Speakers Apart in Settings > Speakers turns the split off.
 
 ### S-017 Name the speakers after a call
 As the user, I open Name speakers, play a short sample of each voice, and pick a name.
 Screens: name-speakers
 Depends: S-016
 Acceptance:
-- [snap] One row per voice: a play button, talk time, a quoted line, and a name field with attendee suggestions.
-- [self] Names apply to the transcript immediately and are saved in the Markdown frontmatter.
-- [snap] Meetings with unnamed voices show "Name speakers" in the sidebar.
-Status: todo
+- [snap] One row per voice with 5 s or more of talk and no name: a play button, talk time, a quoted line, and a name field with the people who joined, then the invitees, then saved voices as suggestions.
+- [self] Names apply to the transcript, to-dos, and summary immediately and are saved in `meeting.json` (`speakers`).
+- [self] Not Now hides the card for that meeting; renaming a label in the transcript (or Rename Speaker…, ⌥⌘R) works the same as the card.
+- [snap] Meetings with unnamed voices show "Name speakers" in the sidebar, until every voice has a name.
+Status: in progress
 
 ### S-018 Merge or split a voice
 As the user, I merge two voices that are the same person, or mark a voice as several people.
@@ -260,6 +263,7 @@ Acceptance:
 - [unit] Merging relabels every turn of the merged voice.
 - [snap] A voice marked "Several people" is shown that way in the transcript.
 Status: todo
+Note: giving two voices the same name already merges them: their turns join under that name in the transcript and `transcript.md`. Splitting a voice is still to do.
 
 ### S-019 Recognize people I've named before
 As the user, voices I've named before are named for me in new meetings.
@@ -267,26 +271,27 @@ Screens: name-speakers
 Depends: S-017
 Acceptance:
 - [unit] A stored voice print matches above the similarity threshold and by a clear margin; otherwise it's only a suggestion.
-- [snap] A matched name shows that it came from a saved voice.
-- [self] Voice prints are stored as embeddings in `speakers.json`, never audio.
-Status: todo
+- [snap] A matched name shows that it came from a saved voice ("Recognized from earlier meetings").
+- [self] Voice prints are stored as embeddings in `voices.json` at the library's root, never audio.
+Status: in progress
 
 ### S-020 Manage saved voices
 As the user, I see my saved voices and delete one.
-Screens: settings-storage
+Screens: settings-speakers
 Depends: S-019
 Acceptance:
-- [snap] A list of saved voices with name, meeting count, and Delete.
+- [snap] Settings > Speakers lists saved voices with name, meeting count, and Delete, and has Delete All.
 - [unit] Deleting removes the embedding; past transcripts keep their names.
-Status: todo
+Status: in progress
 
 ### S-021 Name speakers from the call app's highlight
-As the user, people highlighted as speaking in Zoom, Meet, or Teams are named for me.
+As the user, people highlighted as speaking in Zoom or Meet are named for me.
 Depends: S-016
 Acceptance:
 - [unit] Active-speaker log entries vote a name onto each voice by overlap.
 - [manual] On a real Zoom call, at least the people who spoke for a minute or more are named correctly.
-Status: todo
+Status: in progress
+Note: off until Name speakers from Zoom and Meet is turned on in Settings > Speakers (it needs Accessibility). Teams isn't read.
 
 ## M4 Calendar and detection
 Meetings start themselves and know what they are.

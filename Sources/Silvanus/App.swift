@@ -175,7 +175,8 @@ struct SidebarCommand: Commands {
 
 /// File > New Meeting (⌘N), Start Recording (⇧⌘R), Pause or Resume (⇧⌘P, while recording),
 /// and Quick Note (⌥⌘N); Window > the recording controls' items; Meeting > Rename
-/// Meeting… (⌃⌘R), Show Attendees (⌃⌘A), Move to Folder, Move to Trash (⌘⌫), Search, and Filter;
+/// Meeting… (⌃⌘R), Show Attendees (⌃⌘A), Move to Folder, Find Speakers (⌥⌘S), Rename Speaker…
+/// (⌥⌘R, the selected or playing turn's voice), Move to Trash (⌘⌫), Search, and Filter;
 /// View > Summary, My notes, and Transcript (⌘1, ⌘2, ⌘3), which switch the canvas like the
 /// view pill. Meeting items are disabled with no meeting open; Quick Note while a meeting
 /// records; Search and Filter until they land.
@@ -235,6 +236,18 @@ struct MeetingCommands: Commands {
                 .keyboardShortcut("t", modifiers: [.control, .command])
                 .disabled(!model.canWriteTodos(meeting?.id))
                 .help("List the to-dos from this meeting's transcript, on this Mac")
+            Divider()
+            // ⌥⌘F is the notes canvas's Find and Replace, so Find Speakers takes ⌥⌘S.
+            Button("Find Speakers") {
+                if let meeting { model.findSpeakers(meeting.id); model.show(.transcript) }
+            }
+                .keyboardShortcut("s", modifiers: [.option, .command])
+                .disabled(model.settingsOpen || !model.canFindSpeakers(meeting?.id))
+                .help("Split this meeting's call audio into speakers again, on this Mac")
+            Button("Rename Speaker…", action: model.requestSpeakerRename)
+                .keyboardShortcut("r", modifiers: [.option, .command])
+                .disabled(!model.canRenameSpeaker)
+                .help("Rename the speaker of the selected or playing turn in the transcript")
             Divider()
             // ⌘⌫ while typing (the notes, a title being renamed) deletes to the line's start, as
             // in any Mac text field. The notes editor keeps it (NotesTextView); this catches the rest.

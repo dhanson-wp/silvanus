@@ -5,12 +5,15 @@ import SwiftUI
 /// ellipsis, and the time in `monoTime`. Put it in a Button with `SidebarRowStyle`, which
 /// draws the pill and its states; the title turns medium when the row is selected.
 ///
+/// `needsNames` adds a "Name speakers" marker after the time (a call voice has no name yet).
+///
 /// Without a folder line the row is 54 tall: title cap top at +13.75, time 20.5 below it.
 /// With one it's 72: folder line cap top at +11.5, title 20 below it, time 20.5 below that.
 struct SidebarMeetingRow: View {
     let title: String
     let time: String
     var folder: String?
+    var needsNames = false
 
     @Environment(\.sidebarRowSelected) private var selected
 
@@ -41,14 +44,27 @@ struct SidebarMeetingRow: View {
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .capTop(titleCapTop, .rowTitle)
-            Text(time)
-                .kitType(.monoTime)
-                .foregroundStyle(Ink.textSecondary)
-                .lineLimit(1)
-                .capTop(titleCapTop + Metric.meetingTimeBelowTitle, .monoTime)
+            HStack(alignment: .firstTextBaseline, spacing: Space.sm) {
+                Text(time)
+                    .kitType(.monoTime)
+                    .foregroundStyle(Ink.textSecondary)
+                    .lineLimit(1)
+                if needsNames {
+                    Label {
+                        Text("Name speakers")
+                            .kitType(.meta)
+                            .lineLimit(1)
+                    } icon: {
+                        KitIconView(.nameSpeakers)
+                    }
+                    .foregroundStyle(Ink.accentText)
+                    .help("A speaker in this meeting has no name yet")
+                }
+            }
+            .capTop(titleCapTop + Metric.meetingTimeBelowTitle, .monoTime)
         }
         // One label in reading order; the folder icon is already hidden (KitIconView).
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel([title, folder, time].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityLabel([title, folder, time, needsNames ? "Name speakers" : nil].compactMap { $0 }.joined(separator: ", "))
     }
 }

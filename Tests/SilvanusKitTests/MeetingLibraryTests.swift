@@ -407,3 +407,21 @@ private func names(_ folder: URL) -> [String] {
     #expect(FileManager.default.fileExists(atPath: root.appending(path: VoiceBook.file).path))
     #expect(library(root).readVoiceBook() == book)
 }
+
+@Test func speakerFlagsReadFalseFromOlderFilesAndAreWrittenOnlyWhenOn() throws {
+    let root = tempRoot(); defer { try? FileManager.default.removeItem(at: root) }
+    let lib = library(root)
+    var m = kickoff()
+    let folder = try lib.save(m)
+    let plain = String(decoding: try Data(contentsOf: folder.appending(path: "meeting.json")), as: UTF8.self)
+    #expect(!plain.contains("speakersReviewed") && !plain.contains("speakersNeedNames"))
+    let read = try #require(library(root).meeting(id: m.id))
+    #expect(!read.info.speakersReviewed && !read.info.speakersNeedNames)
+
+    m.info.speakersReviewed = true
+    m.info.speakersNeedNames = true
+    try lib.saveInfo(m)
+    let again = try #require(library(root).meeting(id: m.id))
+    #expect(again.info.speakersReviewed && again.info.speakersNeedNames)
+    #expect(again.info == m.info)
+}

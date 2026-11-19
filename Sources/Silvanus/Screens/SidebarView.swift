@@ -130,12 +130,15 @@ struct SidebarView: View {
         } label: {
             SidebarMeetingRow(title: meeting.displayTitle,
                               time: meeting.info.start.formatted(date: .omitted, time: .shortened),
-                              folder: model.folder == nil ? meeting.info.folder : nil)
+                              folder: model.folder == nil ? meeting.info.folder : nil,
+                              needsNames: meeting.info.speakersNeedNames)
         }
         .buttonStyle(SidebarRowStyle(isSelected: selected, isFocused: ring(.meetings, selected: selected)))
         // The list takes focus as one; Tab doesn't stop on every row.
         .focusable(false)
         .contextMenu {
+            Button("Find Speakers") { model.findSpeakers(meeting.id) }
+                .disabled(!model.canFindSpeakers(meeting.id))
             Button("Move to Trash") { model.trash(meeting.id) }
                 .disabled(!model.canTrash(meeting.id))
                 .help(model.trashHelp(meeting.id))

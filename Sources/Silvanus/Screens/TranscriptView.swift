@@ -3,24 +3,34 @@ import SwiftUI
 
 /// Transcript (⌘3, the view pill): the open meeting's `transcript.json`, read through
 /// `MeetingLibrary`, under the 46 pt canvas header. The meeting header isn't on this page
-/// (KIT.md "Transcript view" starts the player strip 6 below the canvas header).
+/// (KIT.md "Transcript view" starts the player strip 6 below the canvas header). Above the
+/// strip, what there is to say about the speakers (`MeetingSpeakers`): the Name speakers card,
+/// or Retry after a split that failed. Each call voice is named as `meeting.json` says, after
+/// its color dot; a click on its label (or Meeting > Rename Speaker…, ⌥⌘R) renames it.
 struct MeetingTranscript: View {
     @Environment(AppModel.self) private var model
     let meeting: Meeting
     /// What the layout was built from, and the layout (nil when there's no transcript yet).
     @State private var loaded: (key: Key, layout: TranscriptView.Layout?, audio: URL?)?
+    @State private var newName = ""
 
-    /// A new meeting, or new speaker names for this one, reads the transcript again.
+    /// A new meeting, new speaker names, or speakers found again reads the transcript again.
     private struct Key: Equatable {
         let id: String
         let speakers: [String: String]
+        let revision: Int
     }
 
     var body: some View {
-        let key = Key(id: meeting.id, speakers: meeting.info.speakers)
-        Group {
+        let key = Key(id: meeting.id, speakers: meeting.info.speakers, revision: model.speakersRevision)
+        VStack(alignment: .leading, spacing: 0) {
+            MeetingSpeakers(meeting: meeting)
             if let loaded, loaded.key.id == meeting.id {
-                TranscriptView(layout: loaded.layout, audio: loaded.audio, onSeek: model.seek)
+                TranscriptView(layout: loaded.layout, audio: loaded.audio, onSeek: model.seek,
+                               onSpeaker: { block in
+                                   model.transcriptSpeaker = block.flatMap { speaker($0) }
+                               },
+                               rename: { block in model.speakerRenameAsked = speaker(block) })
                     // A new meeting starts with nothing selected.
                     .id(meeting.id)
             } else {
@@ -30,7 +40,7 @@ struct MeetingTranscript: View {
         .task(id: key) {
             let names = AppDefaults.speakerNames(meeting.info)
             let layout = model.library.readTranscript(id: meeting.id)
-                .map { TranscriptView.Layout($0, me: names.me, them: names.them) }
+                .map { TranscriptView.Layout($0, me: names.me, them: names.them, speakers: meeting.info.speakers) }
             // Playback needs at least one stitched track (after-call makes them).
             let audio = model.library.audioURL(for: meeting.id)
             let hasAudio = ["mic", "system"].contains { name in
@@ -38,6 +48,26 @@ struct MeetingTranscript: View {
             }
             loaded = (key, layout?.blocks.isEmpty == false ? layout : nil, hasAudio ? audio : nil)
         }
+        .alert("Rename Speaker", isPresented: Binding(get: { model.speakerRenameAsked?.meetingID == meeting.id },
+                                                      set: { if !$0 { model.speakerRenameAsked = nil } }),
+               presenting: model.speakerRenameAsked) { speaker in
+            TextField("Name", text: $newName)
+            Button("Rename") { model.renameSpeaker(meetingID: speaker.meetingID, key: speaker.key, name: newName) }
+                .disabled(newName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            Button("Cancel", role: .cancel) {}
+        } message: { speaker in
+            Text("Every turn of \(speaker.label) in this meeting gets the new name.")
+        }
+        .onChange(of: model.speakerRenameAsked) { _, asked in
+            newName = asked.flatMap { meeting.info.speakers[$0.key] } ?? ""
+        }
+        .onDisappear {
+            if model.transcriptSpeaker?.meetingID == meeting.id { model.transcriptSpeaker = nil }
+        }
+    }
+
+    private func speaker(_ block: TranscriptLayout.Block) -> TranscriptSpeaker? {
+        block.key.map { TranscriptSpeaker(meetingID: meeting.id, key: $0, label: block.speaker) }
     }
 }
 
@@ -53,6 +83,10 @@ struct TranscriptView: View {
     /// The meeting's `audio/` folder when it has stitched tracks; nil keeps Play disabled.
     var audio: URL?
     var onSeek: (TimeInterval) -> Void = { _ in }
+    /// The block that's selected or playing changed (nil when none is).
+    var onSpeaker: (TranscriptLayout.Block?) -> Void = { _ in }
+    /// Rename a call voice's block; nil leaves the labels plain.
+    var rename: ((TranscriptLayout.Block) -> Void)?
 
     @State private var selected: Int?
     @State private var time: TimeInterval = 0
@@ -62,18 +96,21 @@ struct TranscriptView: View {
     private var canPlay: Bool { audio != nil && !loadFailed }
 
     /// What the page draws, worked out once per transcript, off the view's body. `me` and
-    /// `them` name the two sides.
+    /// `them` name the two sides, and `speakers` the call voices.
     struct Layout {
         let blocks: [TranscriptLayout.Block]
         let words: [Word]
         let duration: TimeInterval
         let levels: [Double]
+        /// Voices named from a saved voice: their label says "Recognized from earlier meetings".
+        let recognized: Set<String>
 
-        init(_ t: Transcript, me: String, them: String) {
-            blocks = TranscriptLayout.blocks(t, me: me, them: them)
+        init(_ t: Transcript, me: String, them: String, speakers: [String: String] = [:]) {
+            blocks = TranscriptLayout.blocks(t, me: me, them: them, speakers: speakers)
             words = TranscriptLayout.words(blocks)
             duration = TranscriptLayout.duration(t)
             levels = TranscriptLayout.activity(t, slices: 400)
+            recognized = Set(t.voices.filter { $0.value.naming.source == .voice && speakers[$0.key] != nil }.keys)
         }
     }
 
@@ -92,7 +129,10 @@ struct TranscriptView: View {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: TranscriptBlock.spacing) {
                             ForEach(layout.blocks) { block in
-                                TranscriptBlock(block: block, selectedWord: selection(in: block)) { index in
+                                TranscriptBlock(block: block, selectedWord: selection(in: block),
+                                                dot: block.key.map { Ink.speaker((VoiceNames.ordinal($0) ?? 1) - 1) },
+                                                labelHelp: block.key.flatMap { layout.recognized.contains($0) ? SpeakersWords.recognized : nil },
+                                                rename: block.key != nil ? rename.map { rename in { rename(block) } } : nil) { index in
                                     select(index, in: layout)
                                 }
                             }
@@ -133,6 +173,8 @@ struct TranscriptView: View {
             }
         }
         .task(id: player.isPlaying) { await follow() }
+        // Rename Speaker… names the voice of the block that's selected or playing.
+        .onChange(of: currentBlock) { _, id in onSpeaker(layout?.blocks.first { $0.id == id }) }
         .onDisappear { player.stop() }
     }
 
@@ -156,6 +198,12 @@ struct TranscriptView: View {
     /// The block holding the current word while playing (nil when not playing).
     private func playingBlock(in layout: Layout) -> Int? {
         guard player.isPlaying, let selected else { return nil }
+        return layout.blocks.last { $0.firstWord <= selected }?.id
+    }
+
+    /// The block holding the selected (or playing) word.
+    private var currentBlock: Int? {
+        guard let layout, let selected else { return nil }
         return layout.blocks.last { $0.firstWord <= selected }?.id
     }
 

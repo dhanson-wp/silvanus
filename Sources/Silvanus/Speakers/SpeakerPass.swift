@@ -31,6 +31,8 @@ enum SpeakerPass {
     /// becomes that voice's suggestion; every other voice name is worked out again. Never
     /// throws: a failed split gives the transcript with one call side and `voiceError` set, and
     /// leaves the names, the last voices, and `voices.json` as they were, for the next try.
+    /// `meeting.json` also says whether a voice still needs a name (the sidebar's marker), and
+    /// a new split shows the Name speakers card again (`speakersReviewed` off).
     /// `me` names the mic side when the meeting doesn't.
     @discardableResult
     static func run(meetingID: String, library: MeetingLibrary, transcript: Transcript, systemTrack: URL,
@@ -52,6 +54,11 @@ enum SpeakerPass {
         } catch {
             plain.voices = prior
             plain.voiceError = error.localizedDescription
+            // Nothing to name until a split works: the sidebar shows no marker meanwhile.
+            if var meeting = library.meeting(id: meetingID), meeting.info.speakersNeedNames {
+                meeting.info.speakersNeedNames = false
+                try? library.saveInfo(meeting)
+            }
             save(plain, meetingID: meetingID, library: library, me: me)
             return plain
         }
@@ -99,6 +106,9 @@ enum SpeakerPass {
             }
         }
         voiced.voices = info
+        // New voices: the Name speakers card shows again for any left without a name.
+        meeting.info.speakersNeedNames = SpeakerReview.needsNames(voiced, speakers: meeting.info.speakers)
+        meeting.info.speakersReviewed = false
 
         // The meeting's voices under the transcript's keys: a fragment folded into a voice is part of it.
         var mine: [String: MeetingVoice] = [:]

@@ -15,6 +15,9 @@ public enum TranscriptLayout {
         /// Where this block's first word sits among every word of the transcript, so a
         /// word is named by one number across blocks.
         public var firstWord: Int
+        /// The call voice's key ("s2"), for its color and Rename; nil for the mic side and an
+        /// unsplit call side. Voices named the same share the first one's key.
+        public var key: String? = nil
 
         public var start: TimeInterval { words.first?.start ?? 0 }
         public var text: String { words.map(\.text).joined(separator: " ") }
@@ -29,7 +32,7 @@ public enum TranscriptLayout {
         var count = 0
         for paragraph in paragraphs(t.lines, speakers: speakers) {
             blocks.append(Block(id: blocks.count, side: paragraph.side, speaker: VoiceNames.label(for: paragraph, speakers: speakers, me: me, them: them),
-                                words: paragraph.words, firstWord: count))
+                                words: paragraph.words, firstWord: count, key: paragraph.side == .them ? paragraph.speaker : nil))
             count += paragraph.words.count
         }
         return blocks

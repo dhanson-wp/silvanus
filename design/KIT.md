@@ -81,6 +81,7 @@ Parts read only these. Each row gives the reference value (for the pixel-compare
 | Ink.avatar1 / onAvatar1 | n/a | n/a | parchment / midnight | mutedInk / ivory | attendee circle ground and initials (4.68:1 in dark, the lowest avatar pair) |
 | Ink.avatar2 / onAvatar2 | n/a | n/a | gold / midnight | gold / midnight | attendee circle ground and initials (gold as fill, 8.06:1) |
 | Ink.avatar3 / onAvatar3 | n/a | n/a | midnight / ivory | ivory / midnight | attendee circle ground and initials (primaryControl / onPrimary) |
+| Ink.speaker(0…5) | n/a | n/a | #9A7631, #7A4E8C, #2F7A78, #B0532E, #6B7A2E, #4F6A9E | #C8AA73, #B79BD0, #6FC0BA, #E9906A, #B5C26E, #93A9DB | each call voice's 8 pt dot in the transcript and on the Name speakers card, cycling after six (fill only; 4.07:1 or more on paper, 6.41:1 or more on raisedMidnight) |
 | Ink.barTextSecondary | n/a | n/a | mutedIvory | mutedIvory | the time, the grip's dots, quiet level bars, outlined button edges, the prompt's source line (8.93:1 on midnight, 7.79:1 on raisedMidnight) |
 
 Why these choices:
@@ -90,6 +91,7 @@ Why these choices:
 - **Selection in light is paper, not parchment.** Secondary text on parchment is 4.00:1, which fails 4.5:1 for the time on a selected row. Paper on the ivory sidebar keeps it at 5.36:1 and stays as subtle as the reference's selection.
 - **Controls on the canvas hover with `controlHover`.** In Silvanus, selection equals the canvas (paper, raisedMidnight), so a selection fill on the canvas wouldn't show. controlHover takes the sidebar's ground, one step off the canvas in each theme; text on it still passes (mutedInk 4.75:1 on ivory).
 - **Recording red is ours.** recordRed #B42318 carries an ivory label at 5.65:1 in both themes, because the label always sits on the red fill. As text on its own, recordRed passes on paper (6.38:1) but not on raisedMidnight (2.38:1), so dark uses recordRedLight #FF8A80 (6.84:1).
+- **Speaker dots are ours, from the brand.** Gold leads, then plum, teal, rust, olive, and slate at the brand's muted warmth: deepened in light so each reads at 3:1 or more on paper, lifted in dark (gold itself) on raisedMidnight. The self-test checks every one.
 - Secondary text passes everywhere it's used: mutedInk 5.36:1 on paper and 4.75:1 on ivory; mutedIvory 7.79:1 on raisedMidnight and 8.93:1 on midnight.
 
 ### Metric

@@ -21,6 +21,8 @@ enum KitIcon: String, CaseIterable {
     case allMeetings, disclosure
     case todos, todoOpen, todoDone, todoNew
     case home
+    /// A meeting row's "Name speakers" marker.
+    case nameSpeakers
 
     var symbol: String {
         switch self {
@@ -44,7 +46,7 @@ enum KitIcon: String, CaseIterable {
         case .date: "calendar"
         case .attendees: "person.2"
         case .back: "chevron.left"
-        case .settingsSpeakers: "person.wave.2"
+        case .settingsSpeakers, .nameSpeakers: "person.wave.2"
         case .settingsGeneral: "gearshape"
         case .settingsAppearance: "paintbrush"
         case .settingsAbout: "info.circle"
@@ -66,7 +68,7 @@ enum KitIcon: String, CaseIterable {
         case .hideSidebar, .transcriptTab, .folderHeader, .attendees: 15
         case .search, .newNote, .filter, .date, .folderChip: 13
         case .myNotesTab, .record, .pause, .stop: 12
-        case .summaryTab, .folderLine, .more, .disclosure: 11
+        case .summaryTab, .folderLine, .more, .disclosure, .nameSpeakers: 11
         case .play, .barPause, .barResume: 9
         case .barStop: 7
         case .folderRow, .quickNoteMic, .back, .settingsGeneral, .settingsAppearance,

@@ -15,7 +15,7 @@ import SwiftUI
 /// Each PNG gets a <page>-<mode>-layout.json with the grid probes (tools/check-layout.swift).
 /// It also writes canvas-light.png and canvas-dark.png: the notes canvas with a seeded meeting open.
 /// APP_SNAPSHOT_PAGES=all,starred limits the pages. Add "window" for the frames, "canvas" for the
-/// notes canvas, "summary" for the Summary view, "home" for Home, "todos" for the To-dos page, "transcript" for the Transcript view, "recording" for
+/// notes canvas, "summary" (or "meeting-summary") for the Summary view, "name-speakers" for the Name speakers card, "home" for Home, "todos" for the To-dos page, "transcript" (or "meeting-transcript") for the Transcript view, "recording" for
 /// the recording states, the recording controls, the Meeting detected prompt, and the permissions sheet, "settings" for Settings.
 /// "reference-main" (only when asked for by name) writes the reference-main page for the pixel
 /// compare (captureReferenceMain, tools/compare.sh).
@@ -68,7 +68,8 @@ enum Snapshot {
             if only == nil || only?.contains("canvas") == true {
                 await captureCanvas(model: model, to: dir)
             }
-            if only == nil || only?.contains("summary") == true {
+            // The stories call the meeting's pages meeting-summary and meeting-transcript.
+            if only == nil || only?.contains("summary") == true || only?.contains("meeting-summary") == true {
                 await captureSummary(model: model, to: dir)
             }
             if only == nil || only?.contains("home") == true {
@@ -77,8 +78,11 @@ enum Snapshot {
             if only == nil || only?.contains("todos") == true {
                 await captureTodos(model: model, to: dir)
             }
-            if only == nil || only?.contains("transcript") == true {
+            if only == nil || only?.contains("transcript") == true || only?.contains("meeting-transcript") == true {
                 await captureTranscript(model: model, to: dir)
+            }
+            if only == nil || only?.contains("name-speakers") == true {
+                await captureNameSpeakers(model: model, to: dir)
             }
             if only == nil || only?.contains("recording") == true {
                 await captureRecording(model: model, to: dir)
@@ -426,8 +430,102 @@ enum Snapshot {
             try? await Task.sleep(for: .seconds(0.8))
             capture(to: "\(dir)/transcript-empty-\(mode).png", window: main)
         }
+        // The call side split into two named voices: Priya from the call app, Jordan from a saved voice.
+        let restore = stageVoices(model: model, keys: [14: "s1", 22: "s1", 34: "s1", 41: "s1", 77: "s1", 51: "s2", 67: "s2", 91: "s2"],
+                                  voices: ["s1": VoiceInfo(talk: 40, sample: [14, 21], naming: VoiceNaming(source: .callApp)),
+                                           "s2": VoiceInfo(talk: 30, sample: [51, 58], naming: VoiceNaming(source: .voice))],
+                                  names: ["s1": "Priya Natarajan", "s2": "Jordan Lee"])
+        for mode in ["light", "dark"] {
+            NSApp.appearance = NSAppearance(named: mode == "light" ? .aqua : .darkAqua)
+            model.selection = SeedData.recordedID
+            model.show(.notes)
+            try? await Task.sleep(for: .seconds(0.5))
+            model.show(.transcript)
+            try? await Task.sleep(for: .seconds(0.8))
+            capture(to: "\(dir)/transcript-speakers-\(mode).png", window: main)
+        }
+        restore()
         model.show(.notes)
         model.selection = nil
+    }
+
+    /// The Name speakers card (S-017) at 910 × 600, on the recorded seed meeting with its call
+    /// side split into three voices, Priya named and two not:
+    ///   name-speakers-<mode>.png          on Transcript, the sidebar row marked "Name speakers"
+    ///   name-speakers-summary-<mode>.png  on Summary
+    ///   speakers-retry-<mode>.png         a split that failed: "Speakers couldn't be told apart" and Retry
+    @MainActor private static func captureNameSpeakers(model: AppModel, to dir: String) async {
+        guard let main = NSApp.windows.first(where: { $0.canBecomeMain && !$0.isSheet }) else { return }
+        model.sidebar = .all
+        model.sidebarVisible = true
+        main.setContentSize(Metric.windowDefault)
+        let keys: [TimeInterval: String] = [14: "s1", 22: "s1", 34: "s1", 41: "s1", 51: "s2", 67: "s2", 77: "s3", 91: "s3"]
+        let voices = ["s1": VoiceInfo(talk: 40, sample: [14, 21], naming: VoiceNaming(source: .callApp)),
+                      "s2": VoiceInfo(talk: 45, sample: [51, 58]),
+                      "s3": VoiceInfo(talk: 35, sample: [77, 84], naming: VoiceNaming(suggestion: "Jordan Lee"))]
+        let restore = stageVoices(model: model, keys: keys, voices: voices, names: ["s1": "Priya Natarajan"])
+        for mode in ["light", "dark"] {
+            NSApp.appearance = NSAppearance(named: mode == "light" ? .aqua : .darkAqua)
+            model.selection = SeedData.recordedID
+            model.show(.notes)
+            try? await Task.sleep(for: .seconds(0.5))
+            model.show(.transcript)
+            try? await Task.sleep(for: .seconds(0.8))
+            capture(to: "\(dir)/name-speakers-\(mode).png", window: main)
+            model.show(.summary)
+            try? await Task.sleep(for: .seconds(0.8))
+            capture(to: "\(dir)/name-speakers-summary-\(mode).png", window: main)
+        }
+        restore()
+        let failed = stageVoices(model: model, keys: [:], voices: voices, names: ["s1": "Priya Natarajan"],
+                                 error: "The voice model didn't load.")
+        for mode in ["light", "dark"] {
+            NSApp.appearance = NSAppearance(named: mode == "light" ? .aqua : .darkAqua)
+            model.selection = SeedData.recordedID
+            model.show(.notes)
+            try? await Task.sleep(for: .seconds(0.5))
+            model.show(.transcript)
+            try? await Task.sleep(for: .seconds(0.8))
+            capture(to: "\(dir)/speakers-retry-\(mode).png", window: main)
+        }
+        failed()
+        model.show(.notes)
+        model.selection = nil
+    }
+
+    /// Splits the recorded seed meeting's call side into voices (`keys`: a line's start, in whole
+    /// seconds, to its voice), names them in `meeting.json`, and saves both, on the scratch store.
+    /// Returns what puts the meeting back as it was.
+    @MainActor private static func stageVoices(model: AppModel, keys: [TimeInterval: String], voices: [String: VoiceInfo],
+                                               names: [String: String], error: String? = nil) -> () -> Void {
+        let id = SeedData.recordedID
+        let library = model.library
+        let original = library.readTranscript(id: id)
+        let originalInfo = library.meeting(id: id)?.info
+        let originalMarkdown = library.meeting(id: id)?.transcriptMarkdown
+        var t = SeedData.kickoffTranscript
+        t.lines = t.lines.map { line in
+            var line = line
+            if line.side == .them { line.speaker = keys[line.start.rounded()] }
+            return line
+        }
+        t.voices = voices
+        t.voiceError = error
+        if var meeting = library.meeting(id: id) {
+            meeting.info.speakers = names
+            meeting.info.speakersNeedNames = SpeakerReview.needsNames(t, speakers: names)
+            try? library.saveInfo(meeting)
+            try? library.saveTranscript(t, markdown: SpeakerPass.markdown(t, info: meeting.info, me: "Sam Rivera"), for: id)
+        }
+        model.reload()
+        return {
+            if let original, var meeting = library.meeting(id: id), let originalInfo {
+                meeting.info = originalInfo
+                try? library.saveInfo(meeting)
+                try? library.saveTranscript(original, markdown: originalMarkdown, for: id)
+            }
+            model.reload()
+        }
     }
 
     /// Recording, forced on the recorder with no capture, at 910 × 600:

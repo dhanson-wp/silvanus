@@ -47,6 +47,14 @@ enum KitPalette {
     static let recordRed: UInt32 = 0xB42318
     /// Recording text on dark surfaces. Ours: 6.84:1 on raisedMidnight.
     static let recordRedLight: UInt32 = 0xFF8A80
+    /// Each call voice's dot in the transcript. Ours, from the brand's gold and its muted
+    /// warmth: gold, plum, teal, rust, olive, slate, deepened for paper (4.07:1 or more) and
+    /// lifted for raisedMidnight (6.41:1 or more).
+    static let speakerFills: [InkPair] = [
+        InkPair(light: 0x9A7631, dark: 0xC8AA73), InkPair(light: 0x7A4E8C, dark: 0xB79BD0),
+        InkPair(light: 0x2F7A78, dark: 0x6FC0BA), InkPair(light: 0xB0532E, dark: 0xE9906A),
+        InkPair(light: 0x6B7A2E, dark: 0xB5C26E), InkPair(light: 0x4F6A9E, dark: 0x93A9DB),
+    ]
 
     // The brand's theme tokens, light and dark.
     static let background = theme("background", light: ivory, dark: midnight)
@@ -145,6 +153,10 @@ enum InkToken: String, CaseIterable {
     case recording, onRecording, recordingText
     case barGround, barRaised, barEdge, barText, barTextSecondary
     case avatar1, onAvatar1, avatar2, onAvatar2, avatar3, onAvatar3
+    case speaker1, speaker2, speaker3, speaker4, speaker5, speaker6
+
+    /// The call voices' dots, in order (`Ink.speaker`).
+    static let speakerFills: [InkToken] = [.speaker1, .speaker2, .speaker3, .speaker4, .speaker5, .speaker6]
 
     /// The light and dark value in a set.
     func pair(_ set: ColorSet) -> InkPair {
@@ -208,6 +220,12 @@ enum InkToken: String, CaseIterable {
         case .onAvatar2: InkPair(P.midnight)
         case .avatar3: P.primaryControl
         case .onAvatar3: P.onPrimary
+        case .speaker1: P.speakerFills[0]
+        case .speaker2: P.speakerFills[1]
+        case .speaker3: P.speakerFills[2]
+        case .speaker4: P.speakerFills[3]
+        case .speaker5: P.speakerFills[4]
+        case .speaker6: P.speakerFills[5]
         }
     }
 
@@ -228,7 +246,8 @@ enum InkToken: String, CaseIterable {
         case .primaryControl: P.refControlOn
         case .onPrimary: P.refControlKnob
         case .focus, .recording, .onRecording, .recordingText, .barGround, .barRaised, .barEdge, .barText,
-             .barTextSecondary, .avatar1, .onAvatar1, .avatar2, .onAvatar2, .avatar3, .onAvatar3: nil
+             .barTextSecondary, .avatar1, .onAvatar1, .avatar2, .onAvatar2, .avatar3, .onAvatar3,
+             .speaker1, .speaker2, .speaker3, .speaker4, .speaker5, .speaker6: nil
         }
     }
 
@@ -306,6 +325,12 @@ enum Ink {
         (InkToken.avatar2.color, InkToken.onAvatar2.color),
         (InkToken.avatar3.color, InkToken.onAvatar3.color),
     ]
+    private static let speakers = InkToken.speakerFills.map(\.color)
+
+    /// The dot of call voice `index` (0 for Speaker 1). Six fills, then they repeat. Fill only.
+    static func speaker(_ index: Int) -> Color {
+        speakers[((index % speakers.count) + speakers.count) % speakers.count]
+    }
 }
 
 extension Ink {

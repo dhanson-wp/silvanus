@@ -16,6 +16,8 @@ extension Metric {
     static let blockHoverOutset: CGFloat = 4
     /// The current word's fill.
     static let wordCorner: CGFloat = 3
+    /// A call voice's color dot, before its label and on the Name speakers card.
+    static let speakerDot: CGFloat = 8
 }
 
 extension KitType {
@@ -46,6 +48,12 @@ struct TranscriptBlock: View {
     let block: TranscriptLayout.Block
     /// The current word's index in the whole transcript, when it's in this block.
     var selectedWord: Int?
+    /// A call voice's dot (`Ink.speaker`), drawn before the label; nil for none.
+    var dot: Color?
+    /// The label's tooltip ("Recognized from earlier meetings"); nil for none.
+    var labelHelp: String?
+    /// Renames the voice: a click on the label, and its context menu. Nil leaves the label plain.
+    var rename: (() -> Void)?
     /// A word or the timestamp was clicked: its index in the whole transcript.
     var select: (Int) -> Void = { _ in }
 
@@ -71,11 +79,7 @@ struct TranscriptBlock: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Self.labelToParagraph) {
             HStack(alignment: .firstTextBaseline, spacing: Metric.timestampGap) {
-                Text(block.speaker)
-                    .kitType(.label)
-                    .fontWeight(.medium)
-                    .foregroundStyle(Ink.accentText)
-                    .lineLimit(1)
+                speakerLabel
                 Button {
                     select(block.firstWord)
                 } label: {
@@ -126,6 +130,35 @@ struct TranscriptBlock: View {
         .accessibilityLabel("\(block.speaker), \(Clock.spoken(block.start)): \(block.text)")
         .accessibilityAction { select(block.firstWord) }
         .accessibilityAction(named: "Play from \(Clock.spoken(block.start))") { select(block.firstWord) }
+        .accessibilityActions {
+            if let rename { Button("Rename Speaker…", action: rename) }
+        }
+    }
+
+    /// The speaker's name, after its dot when it has one. A voice that can be renamed is a
+    /// plain button with a Rename Speaker… context menu.
+    @ViewBuilder private var speakerLabel: some View {
+        let text = HStack(alignment: .center, spacing: Space.xs) {
+            if let dot {
+                Circle().fill(dot)
+                    .frame(width: Metric.speakerDot, height: Metric.speakerDot)
+                    .accessibilityHidden(true)
+            }
+            Text(block.speaker)
+                .kitType(.label)
+                .fontWeight(.medium)
+                .foregroundStyle(Ink.accentText)
+                .lineLimit(1)
+        }
+        if let rename {
+            Button(action: rename) { text }
+                .buttonStyle(.plain)
+                .focusable(false)
+                .help(labelHelp.map { "\($0). Click to rename." } ?? "Rename \(block.speaker)")
+                .contextMenu { Button("Rename Speaker…", action: rename) }
+        } else {
+            text.help(labelHelp ?? "")
+        }
     }
 
     /// The paragraph's text (TranscriptLayout.paragraph: each word and its trailing space is

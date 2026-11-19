@@ -152,6 +152,7 @@ enum SelfTest {
             await checkCalendar(model: model)
             await checkComingUpWeek(model: model)
             await checkSpeakers(model: model)
+            await checkNameSpeakers(model: model)
             if ProcessInfo.processInfo.environment["APP_SELFTEST_AUDIO"] == "1" {
                 await checkAfterCall(model: model)
                 await checkRecordedSpeech(model: model)
@@ -1888,6 +1889,150 @@ enum SelfTest {
         for m in [id, quietID, calendarID, offID, goneID] { try? library.moveToTrash(m) }
         try? FileManager.default.removeItem(at: library.root.appending(path: VoiceBook.file))
         model.reload()
+    }
+
+    /// The Name speakers card, renaming, and Find Speakers (S-016, S-017), on a /tmp meeting
+    /// with a fake split: never the diarizer.
+    private static func checkNameSpeakers(model: AppModel) async {
+        let library = model.library
+        let saved = (AppDefaults.rememberVoices, AppDefaults.readCallApp, model.speakerSplit)
+        defer {
+            (AppDefaults.rememberVoices, AppDefaults.readCallApp) = (saved.0, saved.1)
+            model.speakerSplit = saved.2
+        }
+        AppDefaults.rememberVoices = true
+        AppDefaults.readCallApp = false
+        try? FileManager.default.removeItem(at: library.root.appending(path: VoiceBook.file))
+
+        // Three call voices: 40 s, 45 s, and a 3 s scrap that never goes on the card.
+        let segments = [VoiceSegment(key: "s1", start: 0, end: 40), VoiceSegment(key: "s2", start: 45, end: 90),
+                        VoiceSegment(key: "s3", start: 95, end: 98)]
+        let voices = MeetingVoices(model: VoiceSplitter.model, voices: [
+            "s1": MeetingVoice(embedding: [1, 0, 0], segments: [[0, 40]]),
+            "s2": MeetingVoice(embedding: [0, 1, 0], segments: [[45, 90]]),
+            "s3": MeetingVoice(embedding: [0, 0, 1], segments: [[95, 98]]),
+        ])
+        var splits = 0
+        let fake = SpeakerPass.Split { _ in splits += 1; return (segments, voices) }
+        struct Broken: LocalizedError { var errorDescription: String? { "The voice model didn't load." } }
+        let broken = SpeakerPass.Split { _ in throw Broken() }
+        func words(_ from: Int, _ to: Int) -> [Word] {
+            (from..<to).map { Word(text: "word\($0).", start: TimeInterval($0), end: TimeInterval($0) + 0.6, confidence: 0.9) }
+        }
+        let transcript = Transcript(lines: [
+            TranscriptLine(side: .them, words: words(0, 40)),
+            TranscriptLine(side: .me, words: words(41, 44)),
+            TranscriptLine(side: .them, words: words(45, 90)),
+            TranscriptLine(side: .them, words: words(95, 98)),
+        ], engine: "test")
+
+        let id = "selftest-name-speakers"
+        let meeting = Meeting(info: MeetingInfo(id: id, title: "Acme kickoff", start: Date(timeIntervalSince1970: 1_793_975_400),
+                                                attendees: ["Sam Rivera", "Priya Shah"]),
+                              todo: "- [ ] Speaker 2: send the plan\n")
+        guard let folder = try? library.save(meeting) else { check("the Name speakers meeting is saved", false); return }
+        try? library.saveTranscript(transcript, markdown: transcript.markdown(me: "Me") + "\n", for: id)
+        let quiet = Meeting(info: MeetingInfo(id: "selftest-name-speakers-quiet", title: "Weekly sync",
+                                              start: Date(timeIntervalSince1970: 1_793_971_800)))
+        _ = try? library.save(quiet)
+        try? library.saveTranscript(transcript, for: quiet.id)
+        model.reload()
+        model.speakerSplit = fake
+        check("Find Speakers is off for a meeting with no call audio", !model.canFindSpeakers(quiet.id))
+        let audio = folder.appending(path: MeetingFolder.audio)
+        try? FileManager.default.createDirectory(at: audio, withIntermediateDirectories: true)
+        FileManager.default.createFile(atPath: audio.appending(path: "system.caf").path, contents: Data())
+        check("…and on for one with it", model.canFindSpeakers(id))
+
+        await model.findSpeakers(id)?.value
+        let found = library.readTranscript(id: id)
+        check("Find Speakers reruns on a meeting with audio",
+              splits == 1 && found?.voices.keys.sorted() == ["s1", "s2", "s3"]
+              && library.readMeetingVoices(id: id)?.voices.count == 3 && !model.findingSpeakers.contains(id),
+              "splits \(splits), voices \(found?.voices.keys.sorted() ?? [])")
+
+        let notice = model.speakerNotice(for: id)
+        let rows = notice.rows
+        check("the card lists unnamed speakers with 5 s or more",
+              rows.map(\.id) == ["s1", "s2"] && rows.first?.suggestions.prefix(2) == ["Sam Rivera", "Priya Shah"]
+              && rows.first?.quote.hasPrefix("word0.") == true && notice.callAppOff,
+              "\(rows.map { "\($0.id) \($0.suggestions)" })")
+        check("the card's title counts them", NameSpeakersCard.title(2) == "2 speakers need names"
+              && NameSpeakersCard.title(1) == "1 speaker needs a name")
+        let listed = model.meetings.first { $0.id == id }
+        check("a meeting with speakers to name is marked in the sidebar", listed?.info.speakersNeedNames == true)
+
+        model.renameSpeaker(meetingID: id, key: "s2", name: "  Priya Shah ")
+        let renamed = library.meeting(id: id)
+        let json = library.readTranscript(id: id)
+        check("naming on the card updates transcript.md and meeting.json at once",
+              renamed?.info.speakers["s2"] == "Priya Shah"
+              && renamed?.transcriptMarkdown.contains("**Priya Shah:**") == true
+              && renamed?.transcriptMarkdown.contains("Speaker 2") == false
+              && json?.voices["s2"]?.naming.source == .you
+              && library.readTodo(id: id) == "- [ ] Priya Shah: send the plan\n"
+              && model.meetings.first { $0.id == id }?.info.speakers["s2"] == "Priya Shah",
+              "\(renamed?.info.speakers ?? [:]) \(library.readTodo(id: id) ?? "no todo")")
+        let book = library.readVoiceBook()
+        let priya = book.voices.first { $0.name == "Priya Shah" }
+        check("a renamed speaker teaches its voice",
+              priya?.prints.map(\.meetingID) == [id] && priya?.prints.first?.embedding == [0, 1, 0]
+              && model.voiceBook.voices.contains { $0.name == "Priya Shah" },
+              book.voices.map(\.name).joined(separator: ", "))
+        check("…and leaves the card with the rest", model.speakerNotice(for: id).rows.map(\.id) == ["s1"])
+
+        model.renameSpeaker(meetingID: id, key: "s2", name: "Jordan Lee")
+        let moved = library.readVoiceBook()
+        check("renaming again forgets the old name for this meeting",
+              !moved.voices.contains { $0.name == "Priya Shah" } && moved.voices.contains { $0.name == "Jordan Lee" }
+              && library.readTodo(id: id) == "- [ ] Jordan Lee: send the plan\n",
+              moved.voices.map(\.name).joined(separator: ", "))
+
+        model.namesNotNow(id)
+        check("Not Now hides the card and keeps the sidebar marker",
+              model.speakerNotice(for: id) == .hidden && library.meeting(id: id)?.info.speakersReviewed == true
+              && model.meetings.first { $0.id == id }?.info.speakersNeedNames == true)
+        model.renameSpeaker(meetingID: id, key: "s1", name: "Sam Rivera")
+        check("naming every voice clears the sidebar marker",
+              library.meeting(id: id)?.info.speakersNeedNames == false
+              && model.meetings.first { $0.id == id }?.info.speakersNeedNames == false)
+
+        // A rerun keeps the names the user gave, and shows the card again for what's new.
+        await model.findSpeakers(id)?.value
+        let kept = library.meeting(id: id)?.info
+        check("Find Speakers keeps the names you gave",
+              kept?.speakers["s1"] == "Sam Rivera" && kept?.speakers["s2"] == "Jordan Lee" && kept?.speakersReviewed == false,
+              "\(kept?.speakers ?? [:])")
+
+        model.speakerSplit = broken
+        await model.findSpeakers(id)?.value
+        check("a meeting with voiceError shows Retry", model.speakerNotice(for: id) == .retry
+              && library.meeting(id: id)?.info.speakersNeedNames == false)
+        model.speakerSplit = fake
+        await model.findSpeakers(id)?.value
+        check("Retry clears it", model.speakerNotice(for: id) != .retry && library.readTranscript(id: id)?.voiceError == nil)
+
+        let findItem = menuItem(title: "Find Speakers", in: NSApp.mainMenu)
+        let renameItem = menuItem(title: "Rename Speaker…", in: NSApp.mainMenu)
+        check("Meeting has Find Speakers (⌥⌘S) and Rename Speaker… (⌥⌘R)",
+              findItem?.keyEquivalent == "s" && findItem?.keyEquivalentModifierMask == [.option, .command]
+              && renameItem?.keyEquivalent == "r" && renameItem?.keyEquivalentModifierMask == [.option, .command],
+              "\(findItem?.keyEquivalent ?? "missing") \(renameItem?.keyEquivalent ?? "missing")")
+
+        // Each voice's dot: six fills that cycle, each 3:1 on the canvas.
+        let faint = (0..<InkToken.speakerFills.count).flatMap { i in
+            [false, true].compactMap { dark -> String? in
+                let ratio = Contrast.ratio(InkToken.speakerFills[i].rgb(.silvanus, dark: dark), InkToken.canvas.rgb(.silvanus, dark: dark))
+                return ratio < 3 ? "speaker \(i + 1) \(dark ? "dark" : "light") \(String(format: "%.2f", ratio))" : nil
+            }
+        }
+        check("each speaker's dot reads at 3:1 on the canvas in both themes",
+              InkToken.speakerFills.count == 6 && faint.isEmpty, faint.joined(separator: ", "))
+
+        for m in [id, quiet.id] { try? library.moveToTrash(m) }
+        try? FileManager.default.removeItem(at: library.root.appending(path: VoiceBook.file))
+        model.reload()
+        model.refreshSpeakers()
     }
 
     /// Coming up for the week, with attendee circles (S-040), on made-up events and made-up
