@@ -75,7 +75,10 @@ public enum Relabel {
                               names: (me: String, them: String), speakers: [String: String] = [:]) -> Change {
         let body = transcript.markdown(me: names.me, them: names.them, speakers: speakers)
         let fresh = body.isEmpty ? "" : body + "\n"
+        // A voice's own name ("Sam Rivera", "Speaker 2") is never a side's name to move.
+        let voiceLabels = Set(speakers.values).union(transcript.lines.compactMap { $0.speaker }.map { "Speaker \(VoiceNames.ordinal($0) ?? 1)" })
         let renames = renames(old: labels(markdown: markdown, transcript: transcript), new: names)
+            .filter { !voiceLabels.contains($0.key) }
         let newTodo = Self.todo(todo, renames: renames), newWritten = Self.todo(written, renames: renames)
         return Change(transcript: fresh == markdown ? nil : fresh, todo: newTodo == todo ? nil : newTodo,
                       written: newWritten == written ? nil : newWritten, renames: renames)

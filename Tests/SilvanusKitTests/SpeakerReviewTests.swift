@@ -113,4 +113,17 @@ struct SpeakerReviewTests {
         #expect(change.transcript?.contains("**Sam Rivera:**") == true)
         #expect(change.transcript?.contains("**Speaker 2:**") == true)
     }
+
+    @Test("Relabeling never moves a voice's to-do owner to the side's name")
+    func relabelKeepsVoiceOwnersInTodos() {
+        var t = Transcript(lines: [line("Hello everyone, thanks for joining.", at: 0, speaker: "s1")], engine: "test")
+        t.voices = ["s1": VoiceInfo(talk: 60, sample: [0, 6])]
+        let speakers = ["s1": "Sam Rivera"]
+        let markdown = t.markdown(me: "Me", them: "Them", speakers: speakers) + "\n"
+        let todo = "- [ ] Sam Rivera: send the deck"
+        let change = Relabel.change(markdown: markdown, todo: todo, written: todo, transcript: t,
+                                    names: (me: "Me", them: "Them"), speakers: speakers)
+        #expect(change.todo == nil && change.written == nil)
+        #expect(change.renames.isEmpty)
+    }
 }
