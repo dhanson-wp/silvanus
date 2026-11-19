@@ -127,6 +127,9 @@ final class Recorder {
     /// Whether a call app is using audio input, read once as a recording starts (before our
     /// own microphone opens). The self-test fakes it.
     @ObservationIgnored var callAppProbe: () -> Bool = { CallDetector.Probe.live.callInProgress(recording: false) }
+    /// Where the call-app reader reads who's talking (Name speakers from Zoom and Meet). Test,
+    /// snapshot, and self-test runs never read another app's window: the self-test fakes it.
+    @ObservationIgnored var callAppSource: CallAppReader.Source = AppDefaults.isTest ? CallAppReader.off : CallAppReader.live
     /// The recording was started by Quick Note: a voice note, never a call.
     @ObservationIgnored private var isQuickNote = false
     /// A call app was using the microphone when the recording started.
@@ -143,6 +146,8 @@ final class Recorder {
     /// The current "Audio lost" came while paused: Retry goes back to Paused.
     @ObservationIgnored private var interruptedWhilePaused = false
     @ObservationIgnored private var sampler: Task<Void, Never>?
+    /// Reads who the call app shows as talking, while recording with the setting on.
+    @ObservationIgnored private var callAppReader: CallAppReader?
     @ObservationIgnored private var queue: [(id: String, recovered: Bool)] = []
     @ObservationIgnored private var worker: Task<Void, Never>?
 
@@ -260,6 +265,20 @@ final class Recorder {
         syncCallEnd()
         apply(.started(start))
         startSampler()
+        startCallAppReader(id: id, clock: clock)
+    }
+
+    /// Name speakers from Zoom and Meet: reads the call app into the meeting's `call-app.jsonl`
+    /// on the recording's clock, only with the setting on and Accessibility allowed.
+    private func startCallAppReader(id: String, clock: CaptureClock) {
+        callAppReader?.stop()
+        callAppReader = nil
+        guard AppDefaults.readCallApp, callAppSource.trusted(), let library else { return }
+        let reader = CallAppReader(source: callAppSource, clock: clock) { sample in
+            do { try library.appendCallApp(sample, for: id) } catch { print("RECORDER couldn't log the call app for \(id): \(error)") }
+        }
+        reader.start()
+        callAppReader = reader
     }
 
     /// Starts call audio into `writer`. A failure is a warning: the microphone records on
@@ -446,6 +465,8 @@ final class Recorder {
         guard micWriter != nil || systemWriter != nil else { return false }
         sampler?.cancel()
         sampler = nil
+        callAppReader?.stop()
+        callAppReader = nil
         mic?.stop()
         system?.stop()
         micWriter?.finish()

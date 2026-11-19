@@ -2107,6 +2107,7 @@ enum SelfTest {
 
         await checkPause(model: model, calls: calls)
         await checkRecordingFailures(model: model, calls: calls)
+        await checkCallAppReader(model: model)
 
         // At launch: a meeting with segments and no transcript gets tracks.json and the pass.
         let cut = Meeting(info: MeetingInfo(title: "Acme kickoff", start: Date().addingTimeInterval(-3_600)), notes: "Agenda")
@@ -2656,6 +2657,146 @@ enum SelfTest {
                   race.framesWritten == frames && race.segmentURLs.count == segments && segments <= 1,
                   "frames \(frames) -> \(race.framesWritten), segments \(segments) -> \(race.segmentURLs.count)")
         }
+    }
+
+    /// Name speakers from Zoom and Meet while recording: the reader logs who the call app shows
+    /// as talking, on the recording's clock, into `call-app.jsonl`. Every source here is a
+    /// fake, so no check reads another app's window or asks for Accessibility.
+    private static func checkCallAppReader(model: AppModel) async {
+        let library = model.library
+        let recorder = model.recorder
+        let saved = (recorder.callAppSource, AppDefaults.readCallApp)
+        defer { (recorder.callAppSource, AppDefaults.readCallApp) = saved }
+        recorder.captures = CaptureFactory(mic: { FakeCapture(channels: 1, level: 0.3) },
+                                           system: { FakeCapture(channels: 2, level: 0.5) })
+
+        final class Reads { var count = 0 }
+        let reads = Reads()
+        func tile(_ name: String, talking: Bool = false) -> AXNode {
+            AXNode(role: "AXTabGroup", description: "\(name), Computer audio unmuted\(talking ? ", Active speaker" : "")")
+        }
+        let zoom = [CallAppWindow(title: "Zoom Meeting", identifier: "zm.meeting", tree: AXNode(role: "AXWindow", children: [
+            tile("Sam Rivera", talking: true), tile("Priya Shah"), tile("Jordan Lee (me)"),
+        ]))]
+        let fake = CallAppReader.Source(windows: { reads.count += 1; return ("us.zoom.xos", .zoom, zoom) }, trusted: { true })
+        let start = Date(timeIntervalSince1970: 1_793_975_400)
+        func meeting() -> String? {
+            let m = Meeting(info: MeetingInfo(title: "Acme kickoff", start: start))
+            return (try? library.save(m)) == nil ? nil : m.id
+        }
+        func logURL(_ id: String) -> URL? {
+            library.notesURL(for: id)?.deletingLastPathComponent().appending(path: MeetingFolder.callApp)
+        }
+        func lines(_ id: String) -> [Substring] {
+            guard let url = logURL(id), let text = try? String(contentsOf: url, encoding: .utf8) else { return [] }
+            return text.split(separator: "\n")
+        }
+        guard let id = meeting() else {
+            check("a meeting for the call-app checks", false)
+            return
+        }
+
+        let clock = CaptureClock(start: start)
+        var now = start
+        let reader = CallAppReader(source: fake, clock: clock) { try? library.appendCallApp($0, for: id) }
+        reader.now = { now }
+        for t in [5.0, 6.0, 7.5] {
+            now = start.addingTimeInterval(t)
+            await reader.poll()
+        }
+        var log = library.readCallAppLog(id: id)
+        check("the reader logs who's talking on the recording's clock",
+              lines(id).count == 3 && log.map(\.t) == [5, 6, 7.5]
+              && log.allSatisfy { $0.ok && $0.app == "us.zoom.xos" && $0.speaking == ["Sam Rivera"] && $0.me == "Jordan Lee"
+                  && $0.participants == ["Sam Rivera", "Priya Shah", "Jordan Lee"] },
+              "\(lines(id).count) lines: \(log)")
+
+        clock.hold(at: start.addingTimeInterval(8))
+        now = start.addingTimeInterval(9)
+        let before = reads.count
+        await reader.poll()
+        check("the reader skips readings while paused", lines(id).count == 3 && reads.count == before,
+              "\(lines(id).count) lines, \(reads.count - before) reads")
+        clock.release(at: start.addingTimeInterval(10))
+        now = start.addingTimeInterval(11)
+        await reader.poll()
+        log = library.readCallAppLog(id: id)
+        check("…and reads again after, with the pause left out of the time", log.count == 4 && log.last?.t == 9,
+              "\(log.map(\.t))")
+
+        now = start.addingTimeInterval(12)
+        let blind = CallAppReader(source: .init(windows: { reads.count += 1; return nil }, trusted: { true }), clock: clock) {
+            try? library.appendCallApp($0, for: id)
+        }
+        blind.now = { now }
+        await blind.poll()
+        log = library.readCallAppLog(id: id)
+        check("no window is logged as not ok", log.count == 5 && log.last?.ok == false && log.last?.t == 10
+              && log.last?.speaking == [] && log.last?.participants == [], "\(log.suffix(1))")
+
+        let untrusted = CallAppReader(source: .init(windows: { reads.count += 1; return ("us.zoom.xos", .zoom, zoom) },
+                                                    trusted: { false }), clock: clock) {
+            try? library.appendCallApp($0, for: id)
+        }
+        untrusted.now = { now }
+        let beforeUntrusted = reads.count
+        await untrusted.poll()
+        log = library.readCallAppLog(id: id)
+        check("without Accessibility nothing is read, and the line says so",
+              log.count == 6 && log.last?.ok == false && reads.count == beforeUntrusted, "\(log.suffix(1))")
+
+        check("the next reading waits a second, or twice a slow read's time",
+              CallAppReader.delay(after: 0.1) == 1 && CallAppReader.delay(after: 0.8) == 1.6,
+              "\(CallAppReader.delay(after: 0.1)), \(CallAppReader.delay(after: 0.8))")
+
+        // A read in flight when the reader stops is dropped: nothing lands after Stop.
+        let slow = CallAppReader(source: .init(windows: {
+            try? await Task.sleep(for: .milliseconds(200))
+            return ("us.zoom.xos", .zoom, zoom)
+        }, trusted: { true }), clock: clock) { try? library.appendCallApp($0, for: id) }
+        slow.start()
+        try? await Task.sleep(for: .milliseconds(50))
+        slow.stop()
+        try? await Task.sleep(for: .milliseconds(400))
+        check("a reader that stops mid-read writes nothing more", library.readCallAppLog(id: id).count == 6,
+              "\(library.readCallAppLog(id: id).count) lines")
+
+        // The recorder: a reader only with the setting on (and Accessibility allowed).
+        func record() async -> String? {
+            guard let id = meeting() else { return nil }
+            try? recorder.start(into: id)
+            try? await Task.sleep(for: .milliseconds(1_600))
+            recorder.stop()
+            await poll(timeout: 10) { recorder.phase == .idle }
+            return id
+        }
+        recorder.callAppSource = fake
+        AppDefaults.readCallApp = false
+        reads.count = 0
+        let off = await record()
+        check("the reader never starts when the setting is off",
+              off != nil && off.flatMap(logURL).map { !FileManager.default.fileExists(atPath: $0.path) } == true && reads.count == 0,
+              "\(reads.count) reads")
+
+        AppDefaults.readCallApp = true
+        recorder.callAppSource = CallAppReader.Source(windows: { reads.count += 1; return ("us.zoom.xos", .zoom, zoom) },
+                                                      trusted: { false })
+        let denied = await record()
+        check("…nor without Accessibility",
+              denied.flatMap(logURL).map { !FileManager.default.fileExists(atPath: $0.path) } == true && reads.count == 0,
+              "\(reads.count) reads")
+
+        recorder.callAppSource = fake
+        let on = await record()
+        let onLog = on.map { library.readCallAppLog(id: $0) } ?? []
+        let readsAtStop = reads.count
+        check("with the setting on, a recording logs the call app from its start, every second",
+              onLog.count == 2 && (onLog.first?.t ?? 1) < 0.5 && onLog.allSatisfy(\.ok)
+              && onLog.last.map { $0.t >= 0.9 && $0.t < 1.5 } == true,
+              "\(onLog.map(\.t))")
+        try? await Task.sleep(for: .milliseconds(1_200))
+        check("…and stops reading when the recording stops", reads.count == readsAtStop,
+              "\(reads.count - readsAtStop) reads after Stop")
     }
 
     /// What goes wrong live, acted out with fake captures: a microphone that won't start or

@@ -1,9 +1,11 @@
 import AVFoundation
 import AppKit
+import ApplicationServices
 
 /// The two permissions Silvanus needs: the microphone (my side) and System
 /// Audio Recording (their side). The screen that asks for them comes with the
-/// recording controls.
+/// recording controls. Accessibility is a third, only for Name speakers from Zoom and Meet:
+/// asked when that setting is turned on, never before.
 enum Permissions {
     enum State: Equatable { case notAsked, allowed, denied }
 
@@ -37,6 +39,26 @@ enum Permissions {
         capture.stop()
         try? FileManager.default.removeItem(at: dir)
         markSystemAudioAsked()
+    }
+
+    static let accessibilityAskedKey = "permissions.accessibilityAsked"
+
+    /// Accessibility, which reading the call app's window needs. macOS only says whether it's
+    /// allowed: not allowed after Silvanus asked counts as denied. Reading it never prompts.
+    static var accessibility: State {
+        if AXIsProcessTrusted() { return .allowed }
+        return AppDefaults.shared.bool(forKey: accessibilityAskedKey) ? .denied : .notAsked
+    }
+
+    /// Shows macOS's Accessibility prompt. Only turning on Name speakers from Zoom and Meet
+    /// calls it; no check ever does.
+    @discardableResult
+    static func requestAccessibility() -> State {
+        // kAXTrustedCheckOptionPrompt's value, spelled out: the global isn't concurrency-safe.
+        let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
+        _ = AXIsProcessTrustedWithOptions(options)
+        AppDefaults.shared.set(true, forKey: accessibilityAskedKey)
+        return accessibility
     }
 
     static var needsSetup: Bool { microphone != .allowed || !systemAudioAsked }
