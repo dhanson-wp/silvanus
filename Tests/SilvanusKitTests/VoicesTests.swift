@@ -176,3 +176,27 @@ func callSideNames() {
     let none = VoiceNames.callSide(Transcript(lines: [line(.them, 0, nil)], engine: "test"), speakers: [:])
     #expect(none.named.isEmpty && !none.unnamed)
 }
+
+@Test("A user's name follows its voice to the new key that covers more than half of it")
+func carryFollowsVoice() {
+    let old: [String: [[TimeInterval]]] = ["s1": [[0, 20]], "s2": [[25, 45]]]
+    // Split again, the keys swapped: Sam's voice (0–20) is now s2.
+    let swapped: [String: [[TimeInterval]]] = ["s1": [[25, 45]], "s2": [[0, 12], [14, 20]]]
+    let moved = VoiceSplit.carry(["s1": "Jordan Lee"], old: old, new: swapped)
+    #expect(moved.names == ["s2": "Jordan Lee"])
+    #expect(moved.suggestions.isEmpty)
+    #expect(VoiceSplit.follow([[0, 20]], into: swapped)?.key == "s2")
+    #expect(VoiceSplit.follow([[0, 20]], into: swapped)?.share == 0.9)
+}
+
+@Test("A user's name with no voice covering more than half of it is only a suggestion, and with no overlap it's dropped")
+func carryWithoutClearVoice() {
+    let old: [String: [[TimeInterval]]] = ["s1": [[0, 20]], "s2": [[25, 45]]]
+    // Sam's 20 s split in two halves: neither covers more than half.
+    let halves: [String: [[TimeInterval]]] = ["s1": [[0, 10]], "s2": [[10, 20]], "s3": [[50, 60]]]
+    let out = VoiceSplit.carry(["s1": "Jordan Lee", "s2": "Priya Shah"], old: old, new: halves)
+    #expect(out.names.isEmpty)
+    #expect(out.suggestions == ["s1": "Jordan Lee"])
+    #expect(VoiceSplit.follow([[25, 45]], into: halves) == nil)
+    #expect(VoiceSplit.overlap([[0, 10], [20, 30]], [[5, 25]]) == 10)
+}

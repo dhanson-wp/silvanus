@@ -23,8 +23,10 @@ public enum SpeakerReview {
     }
 
     /// The substantial voices (`SpeakerNaming.isSubstantial`) with no name, in order of first speech.
+    /// None after a failed split: its voices are the last split's, kept for the next try.
     public static func rows(_ t: Transcript, speakers: [String: String], joined: [String], invitees: [String],
                             book: VoiceBook, myNames: [String]) -> [ReviewRow] {
+        guard t.voiceError == nil else { return [] }
         let mine = Set(myNames.map { $0.lowercased() })
         return t.voices.keys.filter { !isNamed($0, speakers) && SpeakerNaming.isSubstantial($0, in: t.voices) }
             .sorted { (VoiceNames.ordinal($0) ?? .max, $0) < (VoiceNames.ordinal($1) ?? .max, $1) }
@@ -42,7 +44,7 @@ public enum SpeakerReview {
 
     /// Whether any voice would be on the card.
     public static func needsNames(_ t: Transcript, speakers: [String: String]) -> Bool {
-        t.voices.contains { !isNamed($0.key, speakers) && SpeakerNaming.isSubstantial($0.key, in: t.voices) }
+        t.voiceError == nil && t.voices.contains { !isNamed($0.key, speakers) && SpeakerNaming.isSubstantial($0.key, in: t.voices) }
     }
 
     /// `text` cut to 120 characters on a word boundary, with "…".

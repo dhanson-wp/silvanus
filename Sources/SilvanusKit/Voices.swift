@@ -125,6 +125,53 @@ public enum VoiceSplit {
             .sorted { $0.start < $1.start }
     }
 
+    /// A name carries to a new voice when that voice covers more than this share of the old one's talk.
+    public static let carryShare = 0.5
+
+    /// Seconds two lists of `[start, end]` stretches share.
+    public static func overlap(_ a: [[TimeInterval]], _ b: [[TimeInterval]]) -> TimeInterval {
+        var total: TimeInterval = 0
+        for x in a where x.count == 2 {
+            for y in b where y.count == 2 {
+                total += max(0, min(x[1], y[1]) - max(x[0], y[0]))
+            }
+        }
+        return total
+    }
+
+    /// The new voice that shares the most time with an old voice's segments, and the share of the
+    /// old voice's talk it covers. Nil when none overlaps it.
+    public static func follow(_ old: [[TimeInterval]], into new: [String: [[TimeInterval]]]) -> (key: String, share: Double)? {
+        let talk = old.filter { $0.count == 2 }.reduce(0) { $0 + max(0, $1[1] - $1[0]) }
+        guard talk > 0 else { return nil }
+        var best: (key: String, seconds: TimeInterval)?
+        // At a tie, the voice that spoke first (the lower key).
+        for key in new.keys.sorted(by: { (VoiceNames.ordinal($0) ?? .max, $0) < (VoiceNames.ordinal($1) ?? .max, $1) }) {
+            let seconds = overlap(new[key] ?? [], old)
+            if seconds > 0, seconds > best?.seconds ?? 0 { best = (key, seconds) }
+        }
+        return best.map { ($0.key, $0.seconds / talk) }
+    }
+
+    /// Names the user gave old voice keys, moved to the keys of a new split of the same audio: the
+    /// new voice covering more than `carryShare` of the old voice's talk takes the name; otherwise
+    /// the new voice with the most overlap gets it as a suggestion. A name that overlaps nothing is
+    /// dropped. `old` and `new` are each voice's `[start, end]` segments.
+    public static func carry(_ given: [String: String], old: [String: [[TimeInterval]]],
+                             new: [String: [[TimeInterval]]]) -> (names: [String: String], suggestions: [String: String]) {
+        var names: [String: String] = [:], suggestions: [String: String] = [:]
+        for key in old.keys.sorted(by: { (VoiceNames.ordinal($0) ?? .max, $0) < (VoiceNames.ordinal($1) ?? .max, $1) }) {
+            guard let name = given[key], let to = follow(old[key] ?? [], into: new), names[to.key] == nil else { continue }
+            if to.share > carryShare {
+                names[to.key] = name
+                suggestions[to.key] = nil
+            } else if suggestions[to.key] == nil {
+                suggestions[to.key] = name
+            }
+        }
+        return (names, suggestions)
+    }
+
     /// Each voice's talk time and its sample: the 5 to 8 s window inside one segment that
     /// holds the most confident words, or the voice's longest segment when none reaches 5 s.
     /// `keys` is each of `words`' voice, in the same order.

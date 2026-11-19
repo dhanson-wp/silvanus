@@ -24,14 +24,22 @@ enum SpeakerPass {
     }
 
     /// Splits `systemTrack` into voices and names them. Saves `<meeting>/voices.json`, the
-    /// names into `meeting.json` `speakers` (a name already there, which the user set, is
-    /// kept), the people who joined into an empty `attendees`, and what the call app named
-    /// into the saved voices when Remember Voices is on; then `transcript.json` and
-    /// `transcript.md`. Never throws: a failed split gives the transcript with one call side
-    /// and `voiceError` set. `me` names the mic side when the meeting doesn't.
+    /// names into `meeting.json` `speakers`, the people who joined into an empty `attendees`,
+    /// and what the call app named into the saved voices when Remember Voices is on; then
+    /// `transcript.json` and `transcript.md`. A name the user gave a voice (`.you` in the last
+    /// transcript) moves to the new voice that is clearly the same one (`VoiceSplit.carry`), or
+    /// becomes that voice's suggestion; every other voice name is worked out again. Never
+    /// throws: a failed split gives the transcript with one call side and `voiceError` set, and
+    /// leaves the names, the last voices, and `voices.json` as they were, for the next try.
+    /// `me` names the mic side when the meeting doesn't.
     @discardableResult
     static func run(meetingID: String, library: MeetingLibrary, transcript: Transcript, systemTrack: URL,
                     split: Split, me: String) async -> Transcript {
+        // What the last split found, read before anything is written over it: transcript.json
+        // says which names the user gave (a rename marks them there), voices.json where each voice spoke.
+        let saved = library.readTranscript(id: meetingID)?.voices ?? [:]
+        let prior = saved.isEmpty ? transcript.voices : saved
+        let priorSegments = library.readMeetingVoices(id: meetingID)?.voices.mapValues(\.segments) ?? [:]
         // A rerun starts from one call side again.
         var plain = transcript
         plain.lines = plain.lines.map { var line = $0; line.speaker = nil; return line }
@@ -42,6 +50,7 @@ enum SpeakerPass {
         do {
             found = try await split.run(systemTrack)
         } catch {
+            plain.voices = prior
             plain.voiceError = error.localizedDescription
             save(plain, meetingID: meetingID, library: library, me: me)
             return plain
@@ -65,15 +74,28 @@ enum SpeakerPass {
             samples: samples, book: book, invitees: meeting.info.attendees, myNames: myNames,
             ownAddresses: AppDefaults.ownAddresses))
 
-        // Names the user set win, and are never taught here (a rename teaches).
+        // The names the user gave, followed to the new keys; every other voice name is dropped.
+        var newSegments: [String: [[TimeInterval]]] = [:]
+        for s in segments { newSegments[s.key, default: []].append([s.start, s.end]) }
+        let given = meeting.info.speakers.filter { key, name in
+            VoiceNames.ordinal(key) != nil && prior[key]?.naming.source == .you
+                && !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        let carried = VoiceSplit.carry(given, old: priorSegments, new: newSegments)
+        meeting.info.speakers = meeting.info.speakers.filter { VoiceNames.ordinal($0.key) == nil }
+
+        // Names the user gave win, and are never taught here (a rename teaches).
         var info = result.info
         var teach = result.teach
         for key in info.keys {
-            if let name = meeting.info.speakers[key], !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if let name = carried.names[key] {
+                meeting.info.speakers[key] = name
                 info[key]?.naming = VoiceNaming(source: .you)
                 teach[key] = nil
             } else if let name = result.names[key] {
                 meeting.info.speakers[key] = name
+            } else if let name = carried.suggestions[key] {
+                info[key]?.naming.suggestion = name
             }
         }
         voiced.voices = info
@@ -112,9 +134,9 @@ enum SpeakerPass {
 
     /// Saved voices from another voice model can't be compared with new ones. Each stale print
     /// is rebuilt from its meeting's call audio, when `audio/system.caf` and `voices.json` are
-    /// still there: the audio is split again, and the new voice that overlaps the old voice's
-    /// segments most gives the embedding, under the same name. Prints that can't be rebuilt
-    /// are dropped, and so are people left with none. A split that fails keeps its prints as
+    /// still there: the audio is split again, and the new voice covering more than half of the
+    /// old voice's talk (`VoiceSplit.follow`) gives the embedding, under the same name. Prints
+    /// that can't be rebuilt, or have no such voice, are dropped, and so are people left with none. A split that fails keeps its prints as
     /// they are (they never match, and the next launch tries again). Counts are prints.
     @discardableResult
     static func rebuildStale(library: MeetingLibrary, split: Split, model: String) async -> (rebuilt: Int, removed: Int) {
@@ -140,16 +162,9 @@ enum SpeakerPass {
                 if splits[id] == nil { splits[id] = .some(try? await split.run(audio).voices) }
                 // A split that failed leaves the print for the next launch.
                 guard let fresh = splits[id] ?? nil else { continue }
-                // The new voice sharing the most time with the old one; at a tie, the first key.
-                var best: (key: String, seconds: TimeInterval)?
-                for (newKey, newVoice) in fresh.voices {
-                    let seconds = overlap(newVoice.segments, was)
-                    guard seconds > 0 else { continue }
-                    if best == nil || seconds > best!.seconds || (seconds == best!.seconds && newKey < best!.key) {
-                        best = (newKey, seconds)
-                    }
-                }
-                let embedding: [Float]? = best.flatMap { fresh.voices[$0.key]?.embedding }
+                // The new voice covering more than half of the old one's talk; else the print is dropped.
+                let to = VoiceSplit.follow(was, into: fresh.voices.mapValues(\.segments))
+                let embedding: [Float]? = to.flatMap { $0.share > VoiceSplit.carryShare ? fresh.voices[$0.key]?.embedding : nil }
                 outcome[key(voice.name, id)] = .some(embedding)
             }
         }
@@ -169,17 +184,6 @@ enum SpeakerPass {
         book.voices.removeAll { $0.prints.isEmpty }
         try? library.saveVoiceBook(book)
         return (rebuilt, removed)
-    }
-
-    /// Seconds two lists of `[start, end]` stretches share.
-    static func overlap(_ a: [[TimeInterval]], _ b: [[TimeInterval]]) -> TimeInterval {
-        var total: TimeInterval = 0
-        for x in a where x.count == 2 {
-            for y in b where y.count == 2 {
-                total += max(0, min(x[1], y[1]) - max(x[0], y[0]))
-            }
-        }
-        return total
     }
 
     /// Once at launch, in the background: rebuilds saved voices from an older voice model,

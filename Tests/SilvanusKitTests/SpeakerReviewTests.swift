@@ -30,6 +30,14 @@ struct SpeakerReviewTests {
         #expect(!SpeakerReview.needsNames(t, speakers: ["s1": "Sam Rivera", "s2": "Priya Shah"]))
     }
 
+    @Test("After a failed split, the last split's voices kept for the next try get no card")
+    func noRowsAfterFailedSplit() {
+        var t = transcript()
+        t.voiceError = "The voice model didn't load."
+        #expect(SpeakerReview.rows(t, speakers: [:], joined: [], invitees: [], book: VoiceBook(), myNames: []).isEmpty)
+        #expect(!SpeakerReview.needsNames(t, speakers: [:]))
+    }
+
     @Test("A scrap on a long call gets no row; a real voice does")
     func rowsSkipScraps() {
         var t = transcript()

@@ -1667,17 +1667,49 @@ enum SelfTest {
         check("the model is told who the named people on the call are", speakers.others == ["Sam Rivera", "Priya Shah"]
               && !speakers.unnamed, "\(speakers)")
 
-        let failed = await SpeakerPass.run(meetingID: id, library: library, transcript: named, systemTrack: system,
+        // Split again with the keys swapped: Sam's voice (0–20 s) is s2 now, Priya's s1.
+        let swappedSegments = [VoiceSegment(key: "s1", start: 25, end: 45), VoiceSegment(key: "s2", start: 0, end: 20)]
+        let swapped = SpeakerPass.Split { _ in
+            (swappedSegments, MeetingVoices(model: model0, voices: [
+                "s1": MeetingVoice(embedding: [0, 1, 0], segments: [[25, 45]]),
+                "s2": MeetingVoice(embedding: [1, 0, 0], segments: [[0, 20]]),
+            ]))
+        }
+        let resplit = await SpeakerPass.run(meetingID: id, library: library, transcript: named, systemTrack: system,
+                                            split: swapped, me: "Me")
+        let recomputed = library.meeting(id: id)?.info.speakers ?? [:]
+        check("a pass-set name is recomputed on rerun, not kept",
+              recomputed["s1"] == "Priya Shah" && recomputed["s2"] == "Sam Rivera"
+              && resplit.voices["s1"]?.naming.source == .callApp && resplit.voices["s2"]?.naming.source == .callApp,
+              "\(recomputed)")
+
+        /// What a rename does to the files: the name in meeting.json, and `.you` in transcript.json.
+        func nameByUser(_ meetingID: String, _ key: String, _ name: String) {
+            if var meeting = library.meeting(id: meetingID) {
+                meeting.info.speakers[key] = name
+                try? library.saveInfo(meeting)
+            }
+            if var t = library.readTranscript(id: meetingID) {
+                t.voices[key]?.naming = VoiceNaming(source: .you)
+                try? library.saveTranscript(t, for: meetingID)
+            }
+        }
+        let fresh = await SpeakerPass.run(meetingID: id, library: library, transcript: resplit, systemTrack: system,
+                                          split: fake, me: "Me")
+        nameByUser(id, "s1", "Jordan Lee")
+
+        let failed = await SpeakerPass.run(meetingID: id, library: library, transcript: fresh, systemTrack: system,
                                            split: broken, me: "Me")
         check("a failed split keeps one call side and says so",
-              failed.lines.allSatisfy { $0.speaker == nil } && failed.voices.isEmpty && failed.voiceError != nil
+              failed.lines.allSatisfy { $0.speaker == nil } && failed.voiceError != nil
               && library.readTranscript(id: id)?.voiceError != nil,
               failed.voiceError ?? "no error")
+        check("a failed split keeps the user's names",
+              library.meeting(id: id)?.info.speakers["s1"] == "Jordan Lee"
+              && library.readTranscript(id: id)?.voices["s1"]?.naming.source == .you
+              && library.readMeetingVoices(id: id)?.voices["s1"]?.segments == [[0, 20]],
+              "\(library.meeting(id: id)?.info.speakers ?? [:])")
 
-        if var meeting = library.meeting(id: id) {
-            meeting.info.speakers["s1"] = "Jordan Lee"
-            try? library.saveInfo(meeting)
-        }
         let rerun = await SpeakerPass.run(meetingID: id, library: library, transcript: failed, systemTrack: system,
                                           split: fake, me: "Me")
         let after = library.meeting(id: id)
@@ -1686,6 +1718,38 @@ enum SelfTest {
               && rerun.voices["s1"]?.naming.source == .you && (after?.transcriptMarkdown.contains("**Jordan Lee:**") ?? false),
               "\(after?.info.speakers ?? [:])")
         check("…and never teach a saved voice in the pass", !library.readVoiceBook().voices.contains { $0.name == "Jordan Lee" })
+
+        let moved = await SpeakerPass.run(meetingID: id, library: library, transcript: rerun, systemTrack: system,
+                                          split: swapped, me: "Me")
+        let follows = library.meeting(id: id)?.info.speakers ?? [:]
+        check("a user-set name follows its voice when keys change",
+              follows["s2"] == "Jordan Lee" && follows["s1"] == "Priya Shah" && moved.voices["s2"]?.naming.source == .you,
+              "\(follows)")
+
+        // Sam's 20 s split in two halves: neither half is clearly the voice the user named.
+        let halves = SpeakerPass.Split { _ in
+            ([VoiceSegment(key: "s1", start: 0, end: 10), VoiceSegment(key: "s2", start: 10, end: 20),
+              VoiceSegment(key: "s3", start: 25, end: 45)],
+             MeetingVoices(model: model0, voices: [
+                // Like no saved voice, so neither half is named from one.
+                "s1": MeetingVoice(embedding: [0, 0, 1], segments: [[0, 10]]),
+                "s2": MeetingVoice(embedding: [0, 0, -1], segments: [[10, 20]]),
+                "s3": MeetingVoice(embedding: [0, 1, 0], segments: [[25, 45]]),
+             ]))
+        }
+        let quietID = "selftest-speakers-quiet"
+        if let track = make(quietID, log: false) {
+            let first = await SpeakerPass.run(meetingID: quietID, library: library, transcript: transcript, systemTrack: track,
+                                              split: fake, me: "Me")
+            nameByUser(quietID, "s1", "Jordan Lee")
+            let unclear = await SpeakerPass.run(meetingID: quietID, library: library, transcript: first, systemTrack: track,
+                                                split: halves, me: "Me")
+            let names = library.meeting(id: quietID)?.info.speakers ?? [:]
+            check("a user-set name with no clear new voice becomes a suggestion",
+                  !names.values.contains("Jordan Lee") && unclear.voices["s1"]?.naming.suggestion == "Jordan Lee"
+                  && unclear.voices["s1"]?.naming.source == nil,
+                  "\(names) \(unclear.voices.mapValues { $0.naming })")
+        }
 
         let calendarID = "selftest-speakers-calendar"
         if let track = make(calendarID, attendees: ["Jordan Lee", "Alex Kim"]) {
@@ -1722,6 +1786,7 @@ enum SelfTest {
             meeting.info.speakers["s1"] = "Sam Rivera"
             try? library.saveInfo(meeting)
         }
+        try? library.saveMeetingVoices(voices, for: id)
         let counts = await SpeakerPass.rebuildStale(library: library, split: fake, model: model0)
         let rebuilt = library.readVoiceBook()
         let sam = rebuilt.voices.first { $0.name == "Sam Rivera" }
@@ -1733,8 +1798,14 @@ enum SelfTest {
               !rebuilt.voices.contains { $0.name == "Casey Park" } && counts.rebuilt == 1 && counts.removed == 2,
               "\(counts)")
         check("…and nothing is stale after", rebuilt.stale(model: model0).isEmpty)
+        try? library.saveVoiceBook(VoiceBook(voices: [
+            SavedVoice(name: "Sam Rivera", prints: [VoicePrint(meetingID: id, embedding: [0.5, 0.5, 0], model: "old", date: date)]),
+        ]))
+        let unclear = await SpeakerPass.rebuildStale(library: library, split: halves, model: model0)
+        check("rebuildStale drops a print with under half overlap",
+              library.readVoiceBook().voices.isEmpty && unclear.rebuilt == 0 && unclear.removed == 1, "\(unclear)")
 
-        for m in [id, calendarID, offID, goneID] { try? library.moveToTrash(m) }
+        for m in [id, quietID, calendarID, offID, goneID] { try? library.moveToTrash(m) }
         try? FileManager.default.removeItem(at: library.root.appending(path: VoiceBook.file))
         model.reload()
     }
