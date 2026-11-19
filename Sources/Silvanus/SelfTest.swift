@@ -1479,10 +1479,6 @@ enum SelfTest {
         model.reload()
     }
 
-    /// Recording from the window and the menu bar, with fake captures that feed made-up
-    /// buffers through the real SegmentWriter: no device opens and nothing asks for a
-    /// permission. The after-call pass is a stand-in that stitches the real segments and
-    /// writes an empty transcript (APP_SELFTEST_AUDIO runs the real one on speech).
     /// Coming up for the week, with attendee circles (S-040), on made-up events and made-up
     /// Contacts, never the Mac's: the week span, the fold and Show More, Contacts asked only
     /// from Connect Calendar or Connect Contacts, and photos matched by address.
@@ -1522,6 +1518,18 @@ enum SelfTest {
         model.contacts = .fixed(["sam.rivera@acme.test": Snapshot.samplePhoto()], access: .denied)
         check("with Contacts turned down, every circle shows initials", model.contactsAccess == .denied && model.attendeePhotos.isEmpty)
 
+        // A slow lookup from before Contacts changed never lands after the new answer.
+        let photo = Snapshot.samplePhoto()
+        var slow = ContactPhotos.fixed(["sam.rivera@acme.test": photo])
+        slow.photos = { addresses in
+            try? await Task.sleep(for: .milliseconds(400))
+            return addresses.contains("sam.rivera@acme.test") ? ["sam.rivera@acme.test": photo] : [:]
+        }
+        model.contacts = slow
+        model.contacts = .fixed([:])
+        try? await Task.sleep(for: .milliseconds(700))
+        check("a lookup from before Contacts changed is dropped", model.photo(for: sam) == nil)
+
         // Connect Calendar asks for Contacts after the calendar, once, and only when not asked yet.
         let asked = AskCount()
         var contacts = ContactPhotos.fixed([:], access: .notAsked)
@@ -1529,25 +1537,29 @@ enum SelfTest {
         model.contacts = contacts
         model.calendar = .fixed(events)
         model.connectCalendar()
-        await poll { asked.count > 0 }
+        await model.connecting?.value
         check("Connect Calendar asks for Contacts after the calendar", asked.count == 1)
         model.contacts = .fixed([:], access: .allowed)
         model.connectCalendar()
-        try? await Task.sleep(for: .milliseconds(200))
+        await model.connecting?.value
         check("Connect Calendar doesn't ask for Contacts again once answered", asked.count == 1)
         model.calendar = .fixed([], access: .denied)
         model.contacts = contacts
         model.connectCalendar()
-        try? await Task.sleep(for: .milliseconds(200))
+        await model.connecting?.value
         check("with the calendar turned down, Connect Calendar doesn't ask for Contacts", asked.count == 1)
         model.connectContacts()
-        await poll { asked.count > 1 }
+        await model.connecting?.value
         check("Connect Contacts asks for Contacts", asked.count == 2)
     }
 
     /// Counts the made-up Contacts prompts.
     @MainActor private final class AskCount { var count = 0 }
 
+    /// Recording from the window and the menu bar, with fake captures that feed made-up
+    /// buffers through the real SegmentWriter: no device opens and nothing asks for a
+    /// permission. The after-call pass is a stand-in that stitches the real segments and
+    /// writes an empty transcript (APP_SELFTEST_AUDIO runs the real one on speech).
     /// The calendar connection (S-023, S-040) on made-up events, never the Mac's calendars:
     /// Home's Coming up, an event opening its meeting, and a recording titled after the
     /// event that's on.

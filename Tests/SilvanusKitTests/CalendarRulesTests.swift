@@ -63,6 +63,24 @@ import Testing
         #expect(!CalendarRules.isNow(days[0].events[1], now: ten))
     }
 
+    @Test("The week spans seven calendar days across a daylight saving change")
+    func daylightSaving() {
+        var newYork = Calendar(identifier: .gregorian)
+        newYork.timeZone = TimeZone(identifier: "America/New_York")!
+        // Friday 2026-10-30 09:00 in New York; clocks go back on Sunday 2026-11-01.
+        let friday = newYork.date(from: DateComponents(year: 2026, month: 10, day: 30, hour: 9))!
+        let thursdayNight = newYork.date(from: DateComponents(year: 2026, month: 11, day: 5, hour: 23))!
+        let nextFriday = newYork.date(from: DateComponents(year: 2026, month: 11, day: 6, hour: 0, minute: 30))!
+        let events = [
+            CalendarEvent(id: "late", title: "Late call", start: thursdayNight, end: thursdayNight.addingTimeInterval(1_800)),
+            CalendarEvent(id: "next", title: "Next week", start: nextFriday, end: nextFriday.addingTimeInterval(1_800)),
+        ]
+        let days = CalendarRules.comingUp(events, now: friday, calendar: newYork)
+        #expect(days.map { newYork.component(.day, from: $0.date) } == [30, 31, 1, 2, 3, 4, 5])
+        #expect(days[6].events.map(\.title) == ["Late call"])
+        #expect(!days.flatMap(\.events).map(\.title).contains("Next week"))
+    }
+
     /// A week of days from today, with `counts[i]` events on day i.
     private func week(_ counts: [Int]) -> [CalendarRules.Day] {
         counts.enumerated().map { offset, count in

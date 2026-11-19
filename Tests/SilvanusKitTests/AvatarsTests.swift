@@ -22,6 +22,8 @@ import Testing
         #expect(Avatars.initials("ops@acme.test") == "O")
         #expect(Avatars.initials("Sam Rivera (Acme)") == "SR")
         #expect(Avatars.initials("Élodie Martin") == "ÉM")
+        #expect(Avatars.initials("Rivera, Sam") == "SR")
+        #expect(Avatars.initials("Rivera, Sam (Acme)") == "SR")
         #expect(Avatars.initials("+1 555 0100") == "?")
         #expect(Avatars.initials("") == "?")
     }

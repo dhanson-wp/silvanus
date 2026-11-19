@@ -19,7 +19,7 @@ public enum Avatars {
     /// Up to two initials: the first letters of the first and last words of a name ("Sam
     /// Rivera" is SR, "Priya" is P). An address uses the part before the @, split at dots,
     /// dashes, and underscores ("jordan.lee@acme.test" is JL). Uppercased; "?" for a name
-    /// with no letters. A trailing "(Acme)" is left out.
+    /// with no letters. A trailing "(Acme)" is left out, and "Rivera, Sam" is SR.
     public static func initials(_ name: String) -> String {
         // "(Acme)" after a name is the company, not part of the name.
         var text = name.replacingOccurrences(of: "\\([^)]*\\)", with: " ", options: .regularExpression)
@@ -27,6 +27,9 @@ public enum Avatars {
         if text.contains("@"), !text.contains(" ") {
             text = String(text.prefix { $0 != "@" }).replacingOccurrences(of: "[._-]+", with: " ", options: .regularExpression)
         }
+        // "Rivera, Sam", as Exchange and Outlook send names, is Sam Rivera.
+        let parts = text.split(separator: ",", omittingEmptySubsequences: true)
+        if parts.count == 2 { text = "\(parts[1]) \(parts[0])" }
         // Each word's first letter: words with none ("+1", "–") are skipped.
         let words = text.split(whereSeparator: \.isWhitespace).compactMap { word in word.first { $0.isLetter } }
         guard let first = words.first else { return "?" }

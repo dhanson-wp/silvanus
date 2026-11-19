@@ -231,8 +231,9 @@ final class AppModel {
     private(set) var calendarAccounts: [String] = []
     @ObservationIgnored private var watchingCalendar = false
 
-    /// Today and the next six days for the home page's Coming up card.
-    var comingUp: [CalendarRules.Day] { CalendarRules.comingUp(calendarEvents, now: now) }
+    /// Today and the next six days for the home page's Coming up card. `now` only moves at
+    /// midnight, so the clock decides which of today's events have ended.
+    var comingUp: [CalendarRules.Day] { CalendarRules.comingUp(calendarEvents, now: max(now, Date())) }
     /// Show More on Coming up (and View > Whole Week on Home): the whole week, not just
     /// its first six or so events. Show Less folds it again.
     var comingUpExpanded = false
@@ -245,7 +246,10 @@ final class AppModel {
 
     /// Where attendee photos come from: the Mac's Contacts, or made-up photos in test runs.
     @ObservationIgnored var contacts: ContactPhotos = AppDefaults.isTest ? .fixed([:], access: .notAsked) : .live {
-        didSet { refreshPhotos(again: true) }
+        didSet {
+            watchingContacts = false
+            refreshPhotos(again: true)
+        }
     }
     /// Whether Silvanus may read Contacts for attendee photos. Settings > Calendar shows it.
     private(set) var contactsAccess: CalendarAccess = .notAsked
@@ -256,8 +260,12 @@ final class AppModel {
     /// Addresses already looked up (with or without a photo), so Home never asks twice.
     @ObservationIgnored private var photosLookedUp: Set<String> = []
     @ObservationIgnored private var watchingContacts = false
-    /// Bumped when every photo is looked up again, so an older lookup's answer is dropped.
+    /// Bumped when every photo is forgotten, so a lookup still running is dropped.
     @ObservationIgnored private var photosGeneration = 0
+    /// The wait after a Contacts change, so a burst of changes looks photos up once.
+    @ObservationIgnored private var contactsSettle: Task<Void, Never>?
+    /// Connect Calendar's or Connect Contacts' asking, while it runs. The self-test waits on it.
+    @ObservationIgnored private(set) var connecting: Task<Void, Never>?
 
     /// Reads the events again. Cheap; called at launch, when Home shows, when the calendars
     /// change, and when a recording starts.
@@ -284,7 +292,7 @@ final class AppModel {
     /// for Contacts (attendee photos), then reads the events. Contacts is asked only here
     /// and from Connect Contacts, never at launch.
     func connectCalendar() {
-        Task {
+        connecting = Task {
             _ = await calendar.request()
             if calendar.access() == .allowed, contacts.access() == .notAsked {
                 _ = await contacts.request()
@@ -295,7 +303,7 @@ final class AppModel {
 
     /// Connect Contacts (Settings > Calendar): asks macOS once for Contacts, for attendee photos.
     func connectContacts() {
-        Task {
+        connecting = Task {
             _ = await contacts.request()
             refreshPhotos(again: true)
         }
@@ -308,33 +316,43 @@ final class AppModel {
         }
     }
 
-    /// Looks up photos for attendees not looked up yet (all of them with `again`, after
-    /// Contacts changed). Off the main actor, so Home never waits on Contacts.
+    /// Looks up photos for the week's attendees not looked up yet, off the main actor, so
+    /// Home never waits on Contacts. With `again` (Contacts changed, or the source did), or
+    /// without access, every photo is forgotten first and any lookup still running is dropped.
     func refreshPhotos(again: Bool = false) {
         contactsAccess = contacts.access()
-        if again {
-            photosLookedUp = []
+        if again || contactsAccess != .allowed {
             photosGeneration += 1
-        }
-        guard contactsAccess == .allowed else {
-            attendeePhotos = [:]
             photosLookedUp = []
-            return
+            if !attendeePhotos.isEmpty { attendeePhotos = [:] }
         }
+        guard contactsAccess == .allowed else { return }
         if !watchingContacts {
             watchingContacts = true
-            contacts.onChange { [weak self] in self?.refreshPhotos(again: true) }
+            contacts.onChange { [weak self] in self?.contactsChanged() }
         }
-        let addresses = Set(calendarEvents.flatMap(\.people).compactMap { $0.address?.lowercased() })
-        let wanted = again ? addresses : addresses.subtracting(photosLookedUp)
-        guard !wanted.isEmpty || again else { return }
+        // Only the people on the week Coming up shows.
+        let addresses = Set(comingUp.flatMap(\.events).flatMap(\.people).compactMap { $0.address?.lowercased() })
+        let wanted = addresses.subtracting(photosLookedUp)
+        guard !wanted.isEmpty else { return }
         photosLookedUp.formUnion(wanted)
         let source = contacts
         let generation = photosGeneration
         Task { [weak self] in
             let found = await source.photos(wanted).compactMapValues(NSImage.init(data:))
             guard let self, generation == self.photosGeneration else { return }
-            if again { self.attendeePhotos = found } else { self.attendeePhotos.merge(found) { _, new in new } }
+            self.attendeePhotos.merge(found) { _, new in new }
+        }
+    }
+
+    /// Contacts changed: waits a second for a burst of changes (an iCloud sync) to settle,
+    /// then looks every photo up again, once.
+    private func contactsChanged() {
+        contactsSettle?.cancel()
+        contactsSettle = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled else { return }
+            self?.refreshPhotos(again: true)
         }
     }
 

@@ -264,6 +264,8 @@ struct MeetingCommands: Commands {
                 .keyboardShortcut("h", modifiers: [.shift, .command])
             Toggle("Whole Week on Home", isOn: Binding(get: { model.comingUpExpanded }, set: { _ in model.toggleWholeWeek() }))
                 .keyboardShortcut("w", modifiers: [.control, .command])
+                // Nothing to show or hide when the whole week already fits.
+                .disabled(!model.comingUpExpanded && CalendarRules.week(model.comingUp, expanded: false).hidden == 0)
             Button("To-dos", action: model.showTodos)
                 .keyboardShortcut("t", modifiers: [.shift, .command])
             Divider()

@@ -47,7 +47,7 @@ struct HomePage: View {
         VStack(alignment: .leading, spacing: 0) {
             switch model.calendarAccess {
             case .notAsked:
-                connect("See this week's calls here, and get recordings titled for you.",
+                connect("See this week's calls and who's on them, and get recordings titled for you.",
                         button: "Connect Calendar", action: model.connectCalendar)
             case .denied:
                 connect("Calendar access is off for Silvanus.", button: "Open System Settings…", action: model.openCalendarSettings)
