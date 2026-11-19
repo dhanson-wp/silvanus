@@ -22,12 +22,13 @@ public enum TranscriptLayout {
 
     /// The transcript's paragraphs: one block per paragraph (`paragraphs(_:)`), under its
     /// side's name. `me` and `them` are the names shown for the two sides. Lines with no
-    /// words are skipped.
-    public static func blocks(_ t: Transcript, me: String, them: String = "Them") -> [Block] {
+    /// words are skipped. `speakers` names the call voices by key (`VoiceNames`).
+    public static func blocks(_ t: Transcript, me: String, them: String = "Them",
+                              speakers: [String: String] = [:]) -> [Block] {
         var blocks: [Block] = []
         var count = 0
         for paragraph in paragraphs(t.lines) {
-            blocks.append(Block(id: blocks.count, side: paragraph.side, speaker: paragraph.side == .me ? me : them,
+            blocks.append(Block(id: blocks.count, side: paragraph.side, speaker: VoiceNames.label(for: paragraph, speakers: speakers, me: me, them: them),
                                 words: paragraph.words, firstWord: count))
             count += paragraph.words.count
         }
@@ -60,7 +61,7 @@ extension TranscriptLayout {
     /// break up their paragraph.
     public static let interjection = 3
 
-    /// The lines as paragraphs, for the Transcript page and `transcript.md`: one side's
+    /// The lines as paragraphs, for the Transcript page and `transcript.md`: one voice's
     /// consecutive lines join while the pause between them is short (`paragraphPause`),
     /// so a turn reads as one paragraph, not a row of fragments ("So", "Let me"). A
     /// paragraph that has run a minute ends at its next line, so a long turn still breaks
@@ -69,8 +70,10 @@ extension TranscriptLayout {
     /// are skipped; no word is lost, and each keeps its time.
     public static func paragraphs(_ lines: [TranscriptLine]) -> [TranscriptLine] {
         let lines = lines.filter { !$0.words.isEmpty }
+        // Two voices are two speakers, even on one side.
+        func sameVoice(_ a: TranscriptLine, _ b: TranscriptLine) -> Bool { a.side == b.side && a.speaker == b.speaker }
         func joins(_ line: TranscriptLine, _ paragraph: TranscriptLine) -> Bool {
-            paragraph.side == line.side && line.start - paragraph.end <= paragraphPause
+            sameVoice(paragraph, line) && line.start - paragraph.end <= paragraphPause
                 && paragraph.end - paragraph.start < paragraphLength
         }
         var out: [TranscriptLine] = []
@@ -84,10 +87,10 @@ extension TranscriptLayout {
             for line in waiting { add(line) }
         }
         for (index, line) in lines.enumerated() {
-            if let last = out.last, last.side != line.side, line.words.count <= interjection,
+            if let last = out.last, !sameVoice(last, line), line.words.count <= interjection,
                line.start < last.end || !(last.words.last?.text.last.map { ".?!".contains($0) } ?? false),
-               let next = lines[(index + 1)...].first(where: { $0.side == last.side || $0.words.count > interjection }),
-               next.side == last.side, joins(next, last) {
+               let next = lines[(index + 1)...].first(where: { sameVoice($0, last) || $0.words.count > interjection }),
+               sameVoice(next, last), joins(next, last) {
                 held.append(line)
                 continue
             }

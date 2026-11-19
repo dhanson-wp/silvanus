@@ -19,12 +19,17 @@ public struct Word: Codable, Equatable, Sendable {
 public struct TranscriptLine: Codable, Equatable, Sendable, Identifiable {
     public var side: Side
     public var words: [Word]
+    /// Which voice on the call side said this ("s1", "s2"…). Nil on the mic side and in
+    /// transcripts made before voices were told apart.
+    public var speaker: String?
     public var id: TimeInterval { start + (side == .me ? 0 : 0.0001) }
     public var start: TimeInterval { words.first?.start ?? 0 }
     public var end: TimeInterval { words.last?.end ?? 0 }
     public var text: String { words.map(\.text).joined(separator: " ") }
 
-    public init(side: Side, words: [Word]) { self.side = side; self.words = words }
+    public init(side: Side, words: [Word], speaker: String? = nil) {
+        self.side = side; self.words = words; self.speaker = speaker
+    }
 }
 
 /// The sidecar JSON next to a meeting's Markdown: every word with its time
@@ -35,16 +40,33 @@ public struct Transcript: Codable, Equatable, Sendable {
     public var removedEcho: [TranscriptLine]
     public var engine: String
     public var processedAt: Date
+    /// The voices on the call side, by key. Empty before voices were told apart.
+    public var voices: [String: VoiceInfo]
+    /// Why telling voices apart failed, when it did.
+    public var voiceError: String?
 
-    public init(lines: [TranscriptLine], removedEcho: [TranscriptLine] = [], engine: String, processedAt: Date = .now) {
+    public init(lines: [TranscriptLine], removedEcho: [TranscriptLine] = [], engine: String, processedAt: Date = .now,
+                voices: [String: VoiceInfo] = [:], voiceError: String? = nil) {
         self.lines = lines; self.removedEcho = removedEcho; self.engine = engine; self.processedAt = processedAt
+        self.voices = voices; self.voiceError = voiceError
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        lines = try c.decode([TranscriptLine].self, forKey: .lines)
+        removedEcho = try c.decode([TranscriptLine].self, forKey: .removedEcho)
+        engine = try c.decode(String.self, forKey: .engine)
+        processedAt = try c.decode(Date.self, forKey: .processedAt)
+        voices = try c.decodeIfPresent([String: VoiceInfo].self, forKey: .voices) ?? [:]
+        voiceError = try c.decodeIfPresent(String.self, forKey: .voiceError)
     }
 
     /// The `## Transcript` section, one paragraph per turn (`TranscriptLayout.paragraphs`):
-    /// `[04:12] **Sam Rivera:** text`.
-    public func markdown(me: String, them: String = "Them") -> String {
-        TranscriptLayout.paragraphs(lines).map { "[\(Clock.text($0.start))] **\($0.side == .me ? me : them):** \($0.text)" }
-            .joined(separator: "\n\n")
+    /// `[04:12] **Sam Rivera:** text`. `speakers` names the call voices by key.
+    public func markdown(me: String, them: String = "Them", speakers: [String: String] = [:]) -> String {
+        TranscriptLayout.paragraphs(lines).map {
+            "[\(Clock.text($0.start))] **\(VoiceNames.label(for: $0, speakers: speakers, me: me, them: them)):** \($0.text)"
+        }.joined(separator: "\n\n")
     }
 }
 
