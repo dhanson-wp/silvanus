@@ -336,6 +336,16 @@ enum SelfTest {
         check("Delete removes a saved voice from voices.json",
               afterDelete.voices.map(\.name) == ["Priya Shah"] && model.voiceBook.voices.map(\.name) == ["Priya Shah"],
               "\(afterDelete.voices.map(\.name))")
+        // A write that fails keeps the voice listed and says why.
+        let kept = model.voiceBook
+        model.voiceBookWriter = { _ in throw CocoaError(.fileWriteNoPermission) }
+        model.deleteVoice(id: priya.id)
+        model.deleteAllVoices()
+        check("a failed delete keeps the voice listed and reports the error",
+              model.voiceBook == kept && model.voiceError != nil && library.readVoiceBook().voices.map(\.name) == ["Priya Shah"],
+              "\(String(describing: model.voiceError))")
+        model.voiceBookWriter = nil
+        model.voiceError = nil
         let remembered = model.rememberVoices
         model.rememberVoices = false
         check("turning Remember Voices off keeps the saved voices",
@@ -351,14 +361,28 @@ enum SelfTest {
         try? library.saveVoiceBook(old)
         AppDefaults.shared.removeObject(forKey: AppDefaults.staleVoicesNoticeShownKey)
         model.refreshSpeakers()
+        check("the stale notice is marked shown only when the pane appears",
+              !AppDefaults.staleVoicesNoticeShown && model.staleVoicesNotice == nil)
+        model.refreshSpeakers(showStaleNotice: true)
         let first = model.staleVoicesNotice
-        model.refreshSpeakers()
+        model.refreshSpeakers(showStaleNotice: true)
         let stays = model.staleVoicesNotice
+        check("…and is then flagged shown", AppDefaults.staleVoicesNoticeShown)
         model.dismissStaleVoicesNotice()
-        model.refreshSpeakers()
+        model.refreshSpeakers(showStaleNotice: true)
         check("the older-model notice shows once",
               first == SpeakersWords.staleNotice && stays == first && model.staleVoicesNotice == nil,
               "\(String(describing: first))")
+        // Delete All from the menu, from another page: opens the pane and asks first.
+        model.closeSettings()
+        model.sidebar = .all
+        model.askDeleteAllVoices()
+        try? await Task.sleep(for: .seconds(1))
+        check("Delete All from the menu on another page asks for confirmation",
+              model.settingsOpen && model.settingsPane == .speakers && model.deleteVoicesPending,
+              "open \(model.settingsOpen), pane \(model.settingsPane), pending \(model.deleteVoicesPending)")
+        model.deleteVoicesPending = false
+        model.closeSettings()
         old.deleteAll()
         try? library.saveVoiceBook(old)
         AppDefaults.shared.removeObject(forKey: AppDefaults.staleVoicesNoticeShownKey)

@@ -58,7 +58,12 @@ struct SpeakersPane: View {
             }
             voices
         }
-        .onAppear { model.refreshSpeakers() }
+        .onAppear { model.refreshSpeakers(showStaleNotice: true) }
+        .onChange(of: model.deleteVoicesAsked, initial: true) { _, asked in
+            guard asked else { return }
+            model.deleteVoicesAsked = false
+            model.deleteVoicesPending = !model.voiceBook.voices.isEmpty
+        }
         .onDisappear { model.dismissStaleVoicesNotice() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             model.refreshSpeakers()

@@ -750,15 +750,20 @@ final class AppModel {
     private(set) var staleVoicesNotice: String?
     /// Delete All Saved Voices is waiting for the answer to its confirmation.
     var deleteVoicesPending = false
+    /// The menu asked; the pane raises the confirmation once it's on screen.
+    var deleteVoicesAsked = false
+    /// Why the last delete failed, until the next one works. Checks set `voiceBookWriter` to fail it.
+    var voiceError: String?
+    @ObservationIgnored var voiceBookWriter: ((VoiceBook) throws -> Void)?
 }
 
 extension AppModel {
     /// Rereads Saved Voices and the Accessibility state; shows the older-model notice if it
     /// hasn't been shown yet.
-    func refreshSpeakers() {
+    func refreshSpeakers(showStaleNotice: Bool = false) {
         voiceBook = library.readVoiceBook()
         accessibility = Permissions.accessibility
-        if staleVoicesNotice == nil, !AppDefaults.staleVoicesNoticeShown,
+        if showStaleNotice, staleVoicesNotice == nil, !AppDefaults.staleVoicesNoticeShown,
            !voiceBook.stale(model: VoiceSplitter.model).isEmpty {
             staleVoicesNotice = SpeakersWords.staleNotice
             AppDefaults.staleVoicesNoticeShown = true
@@ -780,22 +785,33 @@ extension AppModel {
     func deleteVoice(id: String) {
         var book = library.readVoiceBook()
         book.delete(id: id)
-        try? library.saveVoiceBook(book)
-        voiceBook = book
+        saveVoices(book)
     }
 
     func deleteAllVoices() {
         var book = library.readVoiceBook()
         book.deleteAll()
-        try? library.saveVoiceBook(book)
-        voiceBook = book
+        saveVoices(book)
+    }
+
+    /// Saved Voices change only when voices.json was written; otherwise the list stays and the
+    /// system's reason is shown, as for a meeting that can't be moved to the Trash.
+    private func saveVoices(_ book: VoiceBook) {
+        do {
+            try (voiceBookWriter ?? library.saveVoiceBook)(book)
+            voiceBook = book
+            voiceError = nil
+        } catch {
+            voiceError = error.localizedDescription
+            if !SelfTest.requested { NSApp.presentError(error) }
+        }
     }
 
     /// Edit > Delete All Saved Voices: shows the pane, and asks first when there's something to delete.
     func askDeleteAllVoices() {
         openSettings(.speakers)
         refreshSpeakers()
-        deleteVoicesPending = !voiceBook.voices.isEmpty
+        deleteVoicesAsked = true
     }
 
     @ObservationIgnored private static var servicesStarted = false
