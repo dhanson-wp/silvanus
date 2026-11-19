@@ -195,7 +195,8 @@ private struct ModelSetupCard: View {
 }
 
 /// One event on the card: the accent rule (the recording color while it's on), the title,
-/// and the time under it. The whole row opens the event's meeting; Join sits at its end.
+/// and the time under it, then the attendee circles. The whole row opens the event's
+/// meeting; Join sits at its end.
 private struct EventRow: View {
     @Environment(AppModel.self) private var model
     let event: CalendarEvent
@@ -222,13 +223,19 @@ private struct EventRow: View {
                             .lineLimit(1)
                     }
                     Spacer(minLength: Space.sm)
-                    AttendeeStack(people: event.people, photo: model.photo(for:))
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .help("Open a meeting page for this event")
             .accessibilityLabel("\(event.title), \(time)\(now ? ", on now" : "")\(people)")
+            // Outside the button, so each circle's own tip (the person's name) shows on hover;
+            // inside it, the button's tip won. A click still opens the event, like the row.
+            // VoiceOver hears the names with the row, so the circles aren't read twice.
+            AttendeeStack(people: event.people, photo: model.photo(for:))
+                .contentShape(Rectangle())
+                .onTapGesture { model.open(event: event) }
+                .accessibilityHidden(true)
             if event.link != nil {
                 Button("Join") { model.join(event) }
                     .buttonStyle(KitButtonStyle())
