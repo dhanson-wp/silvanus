@@ -103,6 +103,26 @@ enum Snapshot {
                             capture(to: "\(dir)/settings-calendar-connected-\(mode).png")
                             (model.calendar, model.contacts) = saved
                         }
+                        if pane == .speakers {
+                            // Saved Voices empty, then with two made-up people (scratch store only).
+                            let file = model.library.root.appending(path: VoiceBook.file)
+                            @MainActor func staged(_ book: VoiceBook) {
+                                try? model.library.saveVoiceBook(book)
+                                model.refreshSpeakers()
+                            }
+                            func print(_ meeting: String) -> VoicePrint {
+                                VoicePrint(meetingID: meeting, embedding: [1, 0], model: VoiceSplitter.model, date: .now)
+                            }
+                            staged(VoiceBook())
+                            try? await Task.sleep(for: .seconds(0.5))
+                            capture(to: "\(dir)/settings-speakers-empty-\(mode).png")
+                            staged(VoiceBook(voices: [SavedVoice(name: "Sam Rivera", prints: [print("a"), print("b"), print("c")]),
+                                                      SavedVoice(name: "Priya Shah", prints: [print("a")])]))
+                            try? await Task.sleep(for: .seconds(0.5))
+                            capture(to: "\(dir)/settings-speakers-saved-\(mode).png")
+                            try? FileManager.default.removeItem(at: file)
+                            model.refreshSpeakers()
+                        }
                         if pane == .summaries {
                             // Summaries again with no model yet, and partway through a download.
                             let staged = model.summaryModels.staged

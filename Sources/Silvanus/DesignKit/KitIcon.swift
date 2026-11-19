@@ -15,7 +15,7 @@ enum KitIcon: String, CaseIterable {
     case barPause, barResume, barStop
     case date, attendees, back
     /// The settings list.
-    case settingsGeneral, settingsAppearance, settingsAudio, settingsMicrophone, settingsAbout, settingsSummaries
+    case settingsGeneral, settingsAppearance, settingsAudio, settingsMicrophone, settingsAbout, settingsSummaries, settingsSpeakers
     /// The sidebar: the "All meetings" row and the Folders section's collapse chevron
     /// (drawn pointing right, turned down when the section is open).
     case allMeetings, disclosure
@@ -44,6 +44,7 @@ enum KitIcon: String, CaseIterable {
         case .date: "calendar"
         case .attendees: "person.2"
         case .back: "chevron.left"
+        case .settingsSpeakers: "person.wave.2"
         case .settingsGeneral: "gearshape"
         case .settingsAppearance: "paintbrush"
         case .settingsAbout: "info.circle"
@@ -69,7 +70,7 @@ enum KitIcon: String, CaseIterable {
         case .play, .barPause, .barResume: 9
         case .barStop: 7
         case .folderRow, .quickNoteMic, .back, .settingsGeneral, .settingsAppearance,
-             .settingsAudio, .settingsMicrophone, .settingsAbout, .settingsSummaries, .allMeetings,
+             .settingsAudio, .settingsMicrophone, .settingsAbout, .settingsSummaries, .settingsSpeakers, .allMeetings,
              .todos, .todoOpen, .todoDone, .home: 14
         case .todoNew: 12
         }

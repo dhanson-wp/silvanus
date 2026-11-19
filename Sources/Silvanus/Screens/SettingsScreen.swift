@@ -3,7 +3,7 @@ import SwiftUI
 
 /// The Settings panes, in the order the list shows them. Snapshot mode walks through every case.
 enum SettingsPane: String, CaseIterable, Identifiable {
-    case general, appearance, calendar, about, transcription, summaries
+    case general, appearance, calendar, about, transcription, speakers, summaries
 
     var id: String { rawValue }
 
@@ -13,6 +13,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .appearance: "Appearance"
         case .calendar: "Calendar"
         case .transcription: "Transcription"
+        case .speakers: "Speakers"
         case .summaries: "Summaries"
         case .about: "About"
         }
@@ -24,6 +25,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .appearance: .settingsAppearance
         case .calendar: .date
         case .transcription: .settingsAudio
+        case .speakers: .settingsSpeakers
         case .summaries: .settingsSummaries
         case .about: .settingsAbout
         }
@@ -32,7 +34,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
     /// The list's groups (KIT.md "Settings"): app panes, then the ones about speech.
     static let groups: [SettingsListGroup<SettingsPane>] = [
         SettingsListGroup(title: "App", items: [SettingsPane.general, .appearance, .calendar, .about].map { item($0) }),
-        SettingsListGroup(title: "AI", items: [SettingsPane.transcription, .summaries].map { item($0) }),
+        SettingsListGroup(title: "AI", items: [SettingsPane.transcription, .speakers, .summaries].map { item($0) }),
     ]
 
     private static func item(_ pane: SettingsPane) -> SettingsListItem<SettingsPane> {
@@ -202,6 +204,8 @@ struct SettingsScreen: View {
                         }
                     }
                 }
+            case .speakers:
+                SpeakersPane()
             case .summaries:
                 SummariesPane()
             case .about:

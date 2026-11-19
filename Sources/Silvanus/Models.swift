@@ -731,9 +731,73 @@ final class AppModel {
     var stopWhenCallEnds: Bool = AppDefaults.stopWhenCallEnds {
         didSet { AppDefaults.stopWhenCallEnds = stopWhenCallEnds }
     }
+
+    // Settings > Speakers
+    var tellSpeakersApart: Bool = AppDefaults.tellSpeakersApart {
+        didSet { AppDefaults.tellSpeakersApart = tellSpeakersApart }
+    }
+    /// Turning it on asks macOS for Accessibility, the only place that does. See `setReadCallApp`.
+    private(set) var readCallApp: Bool = AppDefaults.readCallApp
+    /// Turning it off keeps what's saved.
+    var rememberVoices: Bool = AppDefaults.rememberVoices {
+        didSet { AppDefaults.rememberVoices = rememberVoices }
+    }
+    /// Accessibility, for the footnote under Name speakers from Zoom and Meet. Reading never prompts.
+    private(set) var accessibility: Permissions.State = .notAsked
+    /// Saved Voices, as last read from voices.json.
+    private(set) var voiceBook = VoiceBook()
+    /// The once-only note about voices from an older speech model; nil when there's none to show.
+    private(set) var staleVoicesNotice: String?
+    /// Delete All Saved Voices is waiting for the answer to its confirmation.
+    var deleteVoicesPending = false
 }
 
 extension AppModel {
+    /// Rereads Saved Voices and the Accessibility state; shows the older-model notice if it
+    /// hasn't been shown yet.
+    func refreshSpeakers() {
+        voiceBook = library.readVoiceBook()
+        accessibility = Permissions.accessibility
+        if staleVoicesNotice == nil, !AppDefaults.staleVoicesNoticeShown,
+           !voiceBook.stale(model: VoiceSplitter.model).isEmpty {
+            staleVoicesNotice = SpeakersWords.staleNotice
+            AppDefaults.staleVoicesNoticeShown = true
+        }
+    }
+
+    /// The notice stays while Settings > Speakers is open, then it's gone for good.
+    func dismissStaleVoicesNotice() { staleVoicesNotice = nil }
+
+    /// The switch for Name speakers from Zoom and Meet: turning it on asks macOS for Accessibility.
+    func setReadCallApp(_ on: Bool) {
+        readCallApp = on
+        AppDefaults.readCallApp = on
+        if on { accessibility = Permissions.requestAccessibility() }
+    }
+
+    func openAccessibilitySettings() { Permissions.openSettings("Privacy_Accessibility") }
+
+    func deleteVoice(id: String) {
+        var book = library.readVoiceBook()
+        book.delete(id: id)
+        try? library.saveVoiceBook(book)
+        voiceBook = book
+    }
+
+    func deleteAllVoices() {
+        var book = library.readVoiceBook()
+        book.deleteAll()
+        try? library.saveVoiceBook(book)
+        voiceBook = book
+    }
+
+    /// Edit > Delete All Saved Voices: shows the pane, and asks first when there's something to delete.
+    func askDeleteAllVoices() {
+        openSettings(.speakers)
+        refreshSpeakers()
+        deleteVoicesPending = !voiceBook.voices.isEmpty
+    }
+
     @ObservationIgnored private static var servicesStarted = false
 
     /// Once per process, when the app's model is made: the recording controls' window, and the
@@ -743,6 +807,7 @@ extension AppModel {
     func startRecordingServices() {
         guard !Self.servicesStarted else { return }
         Self.servicesStarted = true
+        refreshSpeakers()
         controls = RecordingPanel(recorder: recorder, model: self)
         meetingPrompt = MeetingPromptPanel(model: self)
         detector = makeDetector()

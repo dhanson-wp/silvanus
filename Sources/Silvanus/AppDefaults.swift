@@ -131,6 +131,13 @@ extension AppDefaults {
     static let tellSpeakersApartKey = "speakers.tellApart"
     static let readCallAppKey = "speakers.readCallApp"
     static let rememberVoicesKey = "speakers.remember"
+    static let staleVoicesNoticeShownKey = "speakers.staleNoticeShown"
+
+    /// Settings > Speakers shows its older-speech-model notice once; this says it has.
+    static var staleVoicesNoticeShown: Bool {
+        get { shared.bool(forKey: staleVoicesNoticeShownKey) }
+        set { shared.set(newValue, forKey: staleVoicesNoticeShownKey) }
+    }
 
     /// Settings > Speakers > Tell Speakers Apart: the after-call pass splits the call side
     /// into voices. On until it's turned off.

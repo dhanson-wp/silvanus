@@ -294,6 +294,11 @@ struct SettingsCommand: Commands {
             Button("Settings…") { model.openSettings() }
                 .keyboardShortcut(",")
         }
+        CommandGroup(after: .pasteboard) {
+            Divider()
+            Button("Delete All Saved Voices…", action: model.askDeleteAllVoices)
+                .keyboardShortcut(.delete, modifiers: [.option, .command])
+        }
         CommandGroup(after: .sidebar) {
             Button("Close Settings", action: model.closeSettings)
                 .keyboardShortcut("[")

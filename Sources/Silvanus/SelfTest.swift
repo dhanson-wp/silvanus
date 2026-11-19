@@ -309,8 +309,64 @@ enum SelfTest {
         model.closeSettings()
         model.settingsPane = .general
 
-        check("Settings has a Summaries pane under AI",
-              SettingsPane.groups.last?.items.map(\.id) == [.transcription, .summaries])
+        check("Settings has Transcription, Speakers, and Summaries panes under AI",
+              SettingsPane.groups.last?.items.map(\.id) == [.transcription, .speakers, .summaries])
+        await checkSpeakersPane(model: model)
+    }
+
+    /// Settings > Speakers: the pane, and Saved Voices (Delete, Delete All, Remember Voices off).
+    /// Fictional people; the real book is never touched (scratch store).
+    private static func checkSpeakersPane(model: AppModel) async {
+        check("the Speakers pane exists, in the AI group",
+              SettingsPane.allCases.contains(.speakers) && SettingsPane.speakers.title == "Speakers"
+                && SettingsPane.groups.last?.items.map(\.id).contains(.speakers) == true)
+        let library = model.library
+        let file = library.root.appending(path: VoiceBook.file)
+        func print(_ meeting: String) -> VoicePrint {
+            VoicePrint(meetingID: meeting, embedding: [1, 0], model: VoiceSplitter.model, date: Date(timeIntervalSince1970: 0))
+        }
+        let sam = SavedVoice(name: "Sam Rivera", prints: [print("m1"), print("m2")])
+        let priya = SavedVoice(name: "Priya Shah", prints: [print("m1")])
+        try? library.saveVoiceBook(VoiceBook(voices: [sam, priya]))
+        model.refreshSpeakers()
+        check("Saved Voices lists each person with their meetings",
+              model.voiceBook.voices.map(\.name) == ["Sam Rivera", "Priya Shah"] && model.voiceBook.voices.first?.meetings == 2)
+        model.deleteVoice(id: sam.id)
+        let afterDelete = library.readVoiceBook()
+        check("Delete removes a saved voice from voices.json",
+              afterDelete.voices.map(\.name) == ["Priya Shah"] && model.voiceBook.voices.map(\.name) == ["Priya Shah"],
+              "\(afterDelete.voices.map(\.name))")
+        let remembered = model.rememberVoices
+        model.rememberVoices = false
+        check("turning Remember Voices off keeps the saved voices",
+              !AppDefaults.rememberVoices && library.readVoiceBook().voices.map(\.name) == ["Priya Shah"]
+                && model.voiceBook.voices.count == 1)
+        model.rememberVoices = remembered
+        model.deleteAllVoices()
+        check("Delete All empties voices.json",
+              library.readVoiceBook().voices.isEmpty && model.voiceBook.voices.isEmpty)
+        // The stale notice shows once.
+        var old = VoiceBook(voices: [SavedVoice(name: "Sam Rivera", prints: [
+            VoicePrint(meetingID: "m1", embedding: [1, 0], model: "an older model", date: Date(timeIntervalSince1970: 0))])])
+        try? library.saveVoiceBook(old)
+        AppDefaults.shared.removeObject(forKey: AppDefaults.staleVoicesNoticeShownKey)
+        model.refreshSpeakers()
+        let first = model.staleVoicesNotice
+        model.refreshSpeakers()
+        let stays = model.staleVoicesNotice
+        model.dismissStaleVoicesNotice()
+        model.refreshSpeakers()
+        check("the older-model notice shows once",
+              first == SpeakersWords.staleNotice && stays == first && model.staleVoicesNotice == nil,
+              "\(String(describing: first))")
+        old.deleteAll()
+        try? library.saveVoiceBook(old)
+        AppDefaults.shared.removeObject(forKey: AppDefaults.staleVoicesNoticeShownKey)
+        model.dismissStaleVoicesNotice()
+        model.refreshSpeakers()
+        check("with no saved voices the pane has nothing to say", model.voiceBook.voices.isEmpty && model.staleVoicesNotice == nil)
+        try? FileManager.default.removeItem(at: file)
+        model.refreshSpeakers()
     }
 
     /// The model that writes to-dos and summaries (S-042): the downloader against a tiny
