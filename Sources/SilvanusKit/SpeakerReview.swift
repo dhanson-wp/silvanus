@@ -87,22 +87,48 @@ public enum SpeakerRename {
         var out = speakers
         out[key] = new
         let body = transcript.markdown(me: me, them: them, speakers: out)
-        let renames = old == new ? [:] : [old: new]
+        let files = relabel(old, to: new, in: Notes(todo: todo, writtenTodo: writtenTodo, summary: summary,
+                                                    writtenSummary: writtenSummary))
         return RenameResult(
             speakers: out,
             transcriptMarkdown: body.isEmpty ? "" : body + "\n",
-            todo: todo.map { Relabel.todo($0, renames: renames) },
-            writtenTodo: writtenTodo.map { Relabel.todo($0, renames: renames) },
-            summary: summary.map { text in
-                guard old != new else { return text }
-                if let written = writtenSummary, !written.isEmpty, let range = text.range(of: written) {
+            todo: files.todo,
+            writtenTodo: files.writtenTodo,
+            summary: files.summary,
+            writtenSummary: files.writtenSummary,
+            teach: (key, new),
+            forget: speakers[key] != nil && old != new ? (meetingID, old) : nil)
+    }
+
+    /// A meeting's to-dos and summary, each with what the model last wrote; nil for a file that isn't there.
+    public struct Notes: Equatable, Sendable {
+        public var todo: String?
+        public var writtenTodo: String?
+        public var summary: String?
+        public var writtenSummary: String?
+
+        public init(todo: String?, writtenTodo: String?, summary: String?, writtenSummary: String?) {
+            self.todo = todo; self.writtenTodo = writtenTodo; self.summary = summary; self.writtenSummary = writtenSummary
+        }
+    }
+
+    /// The to-dos and summary with speaker label `old` moved to `new`: the to-dos' owner prefix
+    /// only, so edits and ticks stay, and whole words in the summary (its generated part where
+    /// the summary still holds it unchanged, else everywhere). Also for a list or summary the
+    /// model wrote from the old label while the speaker was being renamed.
+    public static func relabel(_ old: String, to new: String, in notes: Notes) -> Notes {
+        guard old != new else { return notes }
+        let renames = [old: new]
+        return Notes(
+            todo: notes.todo.map { Relabel.todo($0, renames: renames) },
+            writtenTodo: notes.writtenTodo.map { Relabel.todo($0, renames: renames) },
+            summary: notes.summary.map { text in
+                if let written = notes.writtenSummary, !written.isEmpty, let range = text.range(of: written) {
                     return text.replacingCharacters(in: range, with: replaceWords(old, with: new, in: written))
                 }
                 return replaceWords(old, with: new, in: text)
             },
-            writtenSummary: writtenSummary.map { old == new ? $0 : replaceWords(old, with: new, in: $0) },
-            teach: (key, new),
-            forget: speakers[key] != nil && old != new ? (meetingID, old) : nil)
+            writtenSummary: notes.writtenSummary.map { replaceWords(old, with: new, in: $0) })
     }
 
     /// `text` with `old` replaced by `new` where `old` isn't part of a longer word.

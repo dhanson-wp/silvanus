@@ -2006,11 +2006,13 @@ enum SelfTest {
 
         model.speakerSplit = broken
         await model.findSpeakers(id)?.value
-        check("a meeting with voiceError shows Retry", model.speakerNotice(for: id) == .retry
+        check("a meeting with voiceError shows Retry", model.speakerNotice(for: id).isRetry
               && library.meeting(id: id)?.info.speakersNeedNames == false)
         model.speakerSplit = fake
         await model.findSpeakers(id)?.value
-        check("Retry clears it", model.speakerNotice(for: id) != .retry && library.readTranscript(id: id)?.voiceError == nil)
+        check("Retry clears it", !model.speakerNotice(for: id).isRetry && library.readTranscript(id: id)?.voiceError == nil)
+
+        await checkRenameWhileWriting(model: model, transcript: transcript, fake: fake)
 
         let findItem = menuItem(title: "Find Speakers", in: NSApp.mainMenu)
         let renameItem = menuItem(title: "Rename Speaker…", in: NSApp.mainMenu)
@@ -2033,6 +2035,80 @@ enum SelfTest {
         try? FileManager.default.removeItem(at: library.root.appending(path: VoiceBook.file))
         model.reload()
         model.refreshSpeakers()
+    }
+
+    /// A rename while the to-dos and summary are being written still reaches them; Find
+    /// Speakers waits for the writer; and Find Speakers says so when the call audio can't be
+    /// read, never failing silently (S-016).
+    private static func checkRenameWhileWriting(model: AppModel, transcript: Transcript, fake: SpeakerPass.Split) async {
+        let library = model.library
+        let id = "selftest-name-speakers-writing"
+        let meeting = Meeting(info: MeetingInfo(id: id, title: "Design review", start: Date(timeIntervalSince1970: 1_793_968_200),
+                                                attendees: ["Sam Rivera", "Priya Shah"]))
+        guard let folder = try? library.save(meeting) else { check("the writing meeting is saved", false); return }
+        try? library.saveTranscript(transcript, markdown: transcript.markdown(me: "Me") + "\n", for: id)
+        let audio = folder.appending(path: MeetingFolder.audio)
+        try? FileManager.default.createDirectory(at: audio, withIntermediateDirectories: true)
+        FileManager.default.createFile(atPath: audio.appending(path: "system.caf").path, contents: Data())
+        model.reload()
+        model.speakerSplit = fake
+        // No saved voices, so Speaker 2 stays unnamed (earlier checks taught its voice).
+        try? FileManager.default.removeItem(at: library.root.appending(path: VoiceBook.file))
+        await model.findSpeakers(id)?.value
+        check("the writing meeting starts with Speaker 2 unnamed", library.meeting(id: id)?.info.speakers["s2"] == nil)
+
+        var hold = true
+        var asked = 0
+        model.todoModelIsInjected = true
+        model.askModel = { system, _ in
+            asked += 1
+            while hold { try? await Task.sleep(for: .milliseconds(20)) }
+            return system == Todos.system ? "- [ ] Speaker 2: send the plan\n" : "## Overview\nSpeaker 2 owns the plan.\n"
+        }
+        let saved = (model.stitchCallAudio)
+        defer {
+            model.todoModelIsInjected = false
+            model.askModel = { _, _ in throw LocalModelError.noModel }
+            model.stitchCallAudio = saved
+        }
+        let todos = model.writeTodos(for: id, asked: true)
+        let summary = model.writeSummary(for: id, asked: true)
+        await poll { asked > 0 }
+        let renamed = model.renameSpeaker(meetingID: id, key: "s2", name: "Priya Shah")
+        let waits = !model.canFindSpeakers(id)
+        hold = false
+        await todos?.value
+        await summary?.value
+        let todo = library.readTodo(id: id) ?? ""
+        let text = library.readSummary(id: id) ?? ""
+        check("a rename during the after-call writer reaches todo.md and summary.md",
+              renamed && todo.contains("Priya Shah: send the plan") && !todo.contains("Speaker 2")
+              && text.contains("Priya Shah owns the plan") && !text.contains("Speaker 2")
+              && model.meetings.first { $0.id == id }?.todo.contains("Priya Shah") == true,
+              "renamed \(renamed), todo \(todo.debugDescription), summary \(text.debugDescription)")
+        check("Find Speakers waits while the to-dos and summary are written", waits && model.canFindSpeakers(id))
+
+        // The stitched track is gone; a segment file is left, so Find Speakers is on.
+        try? FileManager.default.removeItem(at: audio.appending(path: "system.caf"))
+        FileManager.default.createFile(atPath: audio.appending(path: "system-0001.caf").path, contents: Data())
+        model.stitchCallAudio = { _ in nil }
+        await model.findSpeakers(id)?.value
+        let none = library.readTranscript(id: id)?.voiceError
+        check("Find Speakers with no audio track says so",
+              model.speakerNotice(for: id).isRetry && none == FindSpeakersFailure.noCallAudio.localizedDescription,
+              none ?? "no voiceError")
+        struct Unstitched: LocalizedError { var errorDescription: String? { "The segment files are damaged." } }
+        model.stitchCallAudio = { _ in throw Unstitched() }
+        await model.findSpeakers(id)?.value
+        let broken = library.readTranscript(id: id)?.voiceError
+        check("Find Speakers whose stitch fails says so",
+              model.speakerNotice(for: id).isRetry && broken?.contains("The segment files are damaged.") == true
+              && broken != none,
+              broken ?? "no voiceError")
+        check("…and keeps the names you gave", library.meeting(id: id)?.info.speakers["s2"] == "Priya Shah")
+
+        try? library.moveToTrash(id)
+        model.reload()
     }
 
     /// Coming up for the week, with attendee circles (S-040), on made-up events and made-up

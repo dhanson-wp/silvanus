@@ -33,9 +33,10 @@ struct MeetingSpeakers: View {
                     .padding(.top, Space.md)
             } else if let notice, notice.key.id == meeting.id {
                 switch notice.value {
-                case .retry where showsRetry:
+                case let .retry(reason) where showsRetry:
                     HStack(spacing: Space.md) {
                         line(SpeakersWords.notTold)
+                            .help(reason)
                         Button("Retry") { model.findSpeakers(meeting.id) }
                             .buttonStyle(KitButtonStyle())
                             .disabled(!model.canFindSpeakers(meeting.id))

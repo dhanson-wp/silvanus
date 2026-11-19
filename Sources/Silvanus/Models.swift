@@ -452,6 +452,7 @@ final class AppModel {
                 todoStatus[id] = .failed(error.localizedDescription)
             }
             todoRevision += 1
+            writerFinished(id)
         }
     }
 
@@ -480,6 +481,7 @@ final class AppModel {
                 summaryStatus[id] = .failed(error.localizedDescription)
             }
             todoRevision += 1
+            writerFinished(id)
         }
     }
 
@@ -540,6 +542,7 @@ final class AppModel {
                 summaryStatus[id] = .failed(error.localizedDescription)
             }
             todoRevision += 1
+            writerFinished(id)
         }
     }
 
@@ -759,6 +762,11 @@ final class AppModel {
     // A meeting's speakers: the Name speakers card, Rename Speaker…, Find Speakers
     /// Splits the call audio for Find Speakers. Checks put a fake here, so they never load the diarizer.
     @ObservationIgnored var speakerSplit: SpeakerPass.Split = .live
+    /// Stitches a meeting's call track for Find Speakers; checks put a fake here.
+    @ObservationIgnored var stitchCallAudio: (URL) async throws -> URL? = { try await AfterCall.stitch(in: $0).system }
+    /// Speaker renames made while a meeting's to-dos or summary were being written, oldest
+    /// first: the writer read the old labels, so they're applied again to what it saved.
+    @ObservationIgnored private var renamesWhileWriting: [String: [(old: String, new: String)]] = [:]
     /// Meetings whose speakers are being found right now.
     private(set) var findingSpeakers: Set<String> = []
     /// Moves on each rename, Not Now, and Find Speakers, so the transcript and the card read again.
@@ -833,7 +841,7 @@ extension AppModel {
     func speakerNotice(for id: String) -> SpeakerNotice {
         guard let t = library.readTranscript(id: id), !t.voices.isEmpty || t.voiceError != nil,
               let info = meetings.first(where: { $0.id == id })?.info ?? library.meeting(id: id)?.info else { return .hidden }
-        if t.voiceError != nil { return .retry }
+        if let error = t.voiceError { return .retry(error) }
         guard !info.speakersReviewed else { return .hidden }
         let myNames = AppDefaults.myNames
         let joined = CallAppVote.othersJoined(library.readCallAppLog(id: id), myNames: myNames)
@@ -866,34 +874,34 @@ extension AppModel {
                 .sorted { (VoiceNames.ordinal($0) ?? .max, $0) < (VoiceNames.ordinal($1) ?? .max, $1) }
         } ?? [key]
         let names = AppDefaults.speakerNames(meeting.info)
-        func nonEmpty(_ text: String) -> String? { text.isEmpty ? nil : text }
-        let before = (todo: library.readTodo(id: id), writtenTodo: nonEmpty(library.readWrittenTodo(id: id)),
-                      summary: library.readSummary(id: id), writtenSummary: nonEmpty(library.readWrittenSummary(id: id)))
+        let before = readNotes(id)
         var after = before
         var speakers = meeting.info.speakers
         var markdown: String?
         var forget: [String] = []
+        var moved: [(old: String, new: String)] = []
         for k in keys {
+            let old = speakers[k] ?? "Speaker \(VoiceNames.ordinal(k) ?? 1)"
+            if old != new, !moved.contains(where: { $0.old == old }) { moved.append((old, new)) }
             let r = SpeakerRename.apply(key: k, to: new, meetingID: id, speakers: speakers, transcript: t,
                                         me: names.me, them: names.them, todo: after.todo, writtenTodo: after.writtenTodo,
                                         summary: after.summary, writtenSummary: after.writtenSummary)
             speakers = r.speakers
             markdown = r.transcriptMarkdown
-            after = (r.todo, r.writtenTodo, r.summary, r.writtenSummary)
+            after = SpeakerRename.Notes(todo: r.todo, writtenTodo: r.writtenTodo, summary: r.summary, writtenSummary: r.writtenSummary)
             if let old = r.forget?.name, !forget.contains(old) { forget.append(old) }
             t.voices[k]?.naming = VoiceNaming(source: .you)
         }
         meeting.info.speakers = speakers
         meeting.info.speakersNeedNames = SpeakerReview.needsNames(t, speakers: speakers)
+        // The writer read the old label; what it saves gets the new one when it's done.
+        if todoStatus[id] == .writing || summaryStatus[id] == .writing {
+            renamesWhileWriting[id, default: []] += moved
+        }
         do {
             try library.saveTranscript(t, markdown: markdown, for: id)
             try library.saveInfo(meeting)
-            if let todo = after.todo, todo != before.todo || after.writtenTodo != before.writtenTodo {
-                try library.saveTodo(todo, written: after.writtenTodo != before.writtenTodo ? after.writtenTodo : nil, for: id)
-            }
-            if let summary = after.summary, summary != before.summary || after.writtenSummary != before.writtenSummary {
-                try library.saveSummary(summary, written: after.writtenSummary ?? "", for: id)
-            }
+            try saveNotes(after, was: before, for: id)
         } catch {
             if !SelfTest.requested { NSApp.presentError(error) }
             refreshMeeting(id)
@@ -917,10 +925,46 @@ extension AppModel {
         return true
     }
 
+    /// The meeting's to-dos and summary as they are on disk, each with what the model last wrote.
+    private func readNotes(_ id: String) -> SpeakerRename.Notes {
+        func nonEmpty(_ text: String) -> String? { text.isEmpty ? nil : text }
+        return SpeakerRename.Notes(todo: library.readTodo(id: id), writtenTodo: nonEmpty(library.readWrittenTodo(id: id)),
+                                   summary: library.readSummary(id: id), writtenSummary: nonEmpty(library.readWrittenSummary(id: id)))
+    }
+
+    /// Writes the to-dos and summary that changed from `was`.
+    private func saveNotes(_ notes: SpeakerRename.Notes, was: SpeakerRename.Notes, for id: String) throws {
+        if let todo = notes.todo, todo != was.todo || notes.writtenTodo != was.writtenTodo {
+            try library.saveTodo(todo, written: notes.writtenTodo != was.writtenTodo ? notes.writtenTodo : nil, for: id)
+        }
+        if let summary = notes.summary, summary != was.summary || notes.writtenSummary != was.writtenSummary {
+            try library.saveSummary(summary, written: notes.writtenSummary ?? "", for: id)
+        }
+    }
+
+    /// A to-do or summary writer for `id` ended: the speaker renames made while it ran are put
+    /// into what it saved, since it was asked with the old labels. Kept until neither is writing.
+    private func writerFinished(_ id: String) {
+        guard let renames = renamesWhileWriting[id], !renames.isEmpty else { return }
+        if todoStatus[id] != .writing, summaryStatus[id] != .writing { renamesWhileWriting[id] = nil }
+        let before = readNotes(id)
+        let after = renames.reduce(before) { SpeakerRename.relabel($1.old, to: $1.new, in: $0) }
+        guard after != before else { return }
+        do {
+            try saveNotes(after, was: before, for: id)
+        } catch {
+            if !SelfTest.requested { NSApp.presentError(error) }
+        }
+        refreshMeeting(id)
+        todoRevision += 1
+    }
+
     /// Find Speakers works on a meeting with a transcript and call audio, when it isn't
-    /// recording, transcribing, or already finding its speakers.
+    /// recording, transcribing, already finding its speakers, or having its to-dos or summary
+    /// written (new names would miss what the writer saves).
     func canFindSpeakers(_ id: String?) -> Bool {
         guard let id, meetings.contains(where: { $0.id == id }), !recorder.isBusy(id), !findingSpeakers.contains(id),
+              todoStatus[id] != .writing, summaryStatus[id] != .writing,
               let folder = library.folderURL(for: id),
               FileManager.default.fileExists(atPath: folder.appending(path: MeetingFolder.transcriptJSON).path) else { return false }
         let audio = folder.appending(path: MeetingFolder.audio)
@@ -930,20 +974,30 @@ extension AppModel {
 
     /// Meeting > Find Speakers, and Retry after a failed split: splits the meeting's call audio
     /// into voices again and names them (`SpeakerPass.run`), stitching `audio/system.caf` first
-    /// when it isn't there. Names you gave stay with their voices.
+    /// when it isn't there. Names you gave stay with their voices. Never fails quietly: a call
+    /// track that can't be stitched, or isn't there, is a failed split (`voiceError`, with
+    /// Retry); a transcript that can't be read shows the reason.
     @discardableResult
     func findSpeakers(_ id: String) -> Task<Void, Never>? {
         guard canFindSpeakers(id), let audio = library.audioURL(for: id) else { return nil }
         findingSpeakers.insert(id)
-        let library = library, split = speakerSplit
+        let library = library, split = speakerSplit, stitch = stitchCallAudio
         return Task { [weak self] in
-            var system: URL? = audio.appending(path: "system.caf")
-            if let track = system, !FileManager.default.fileExists(atPath: track.path) {
-                system = try? await AfterCall.stitch(in: audio).system
-            }
-            if let system, let transcript = library.readTranscript(id: id) {
+            if let transcript = library.readTranscript(id: id) {
+                var system = audio.appending(path: "system.caf")
+                var failure: FindSpeakersFailure?
+                if !FileManager.default.fileExists(atPath: system.path) {
+                    do {
+                        if let stitched = try await stitch(audio) { system = stitched } else { failure = .noCallAudio }
+                    } catch {
+                        failure = .stitch(error.localizedDescription)
+                    }
+                }
                 await SpeakerPass.run(meetingID: id, library: library, transcript: transcript, systemTrack: system,
-                                      split: split, me: AppDefaults.meName)
+                                      split: failure.map { failure in SpeakerPass.Split { _ in throw failure } } ?? split,
+                                      me: AppDefaults.meName)
+            } else if !SelfTest.requested {
+                NSApp.presentError(FindSpeakersFailure.noTranscript)
             }
             guard let self else { return }
             findingSpeakers.remove(id)
@@ -1291,13 +1345,29 @@ extension AppModel {
 /// What a meeting's page shows about its speakers (`AppModel.speakerNotice`).
 enum SpeakerNotice: Equatable {
     case hidden
-    /// The call audio couldn't be split: "Speakers couldn't be told apart", with Retry.
-    case retry
+    /// The call audio couldn't be split: "Speakers couldn't be told apart", with Retry. The reason is its tooltip.
+    case retry(String)
     /// The Name speakers card. `callAppOff` adds the line about Name speakers from Zoom and Meet.
     case review(rows: [ReviewRow], callAppOff: Bool)
 
     var rows: [ReviewRow] { if case let .review(rows, _) = self { rows } else { [] } }
+    var isRetry: Bool { if case .retry = self { true } else { false } }
     var callAppOff: Bool { if case let .review(_, off) = self { off } else { false } }
+}
+
+/// Why Find Speakers couldn't split a meeting's call audio.
+enum FindSpeakersFailure: LocalizedError {
+    case noCallAudio
+    case stitch(String)
+    case noTranscript
+
+    var errorDescription: String? {
+        switch self {
+        case .noCallAudio: "This meeting has no call audio."
+        case let .stitch(reason): "The call audio couldn't be put together: \(reason)"
+        case .noTranscript: "This meeting's transcript couldn't be read."
+        }
+    }
 }
 
 /// A call voice in the open transcript: whose block is selected or playing.

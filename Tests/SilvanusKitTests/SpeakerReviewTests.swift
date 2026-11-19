@@ -145,4 +145,18 @@ struct SpeakerReviewTests {
         #expect(change.todo == nil && change.written == nil)
         #expect(change.renames.isEmpty)
     }
+
+    @Test("A list and summary written from the old label take the new name afterwards")
+    func relabelAfterTheWriter() {
+        let notes = SpeakerRename.Notes(todo: "- [x] Speaker 2: send the plan\n- [ ] Speaker 20: book it\n",
+                                        writtenTodo: "- [ ] Speaker 2: send the plan\n",
+                                        summary: "## Overview\nSpeaker 2 owns the plan.\n\nMy note on Speaker 2.\n",
+                                        writtenSummary: "## Overview\nSpeaker 2 owns the plan.\n")
+        let out = SpeakerRename.relabel("Speaker 2", to: "Priya Shah", in: notes)
+        #expect(out.todo == "- [x] Priya Shah: send the plan\n- [ ] Speaker 20: book it\n")
+        #expect(out.writtenTodo == "- [ ] Priya Shah: send the plan\n")
+        #expect(out.summary == "## Overview\nPriya Shah owns the plan.\n\nMy note on Speaker 2.\n")
+        #expect(out.writtenSummary == "## Overview\nPriya Shah owns the plan.\n")
+        #expect(SpeakerRename.relabel("Sam", to: "Sam", in: notes) == notes)
+    }
 }
