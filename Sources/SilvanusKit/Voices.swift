@@ -43,3 +43,132 @@ public enum VoiceNames {
         return Int(key.dropFirst())
     }
 }
+
+/// One stretch of the call audio a voice spoke, as the diarizer heard it.
+public struct VoiceSegment: Codable, Equatable, Sendable {
+    public var key: String
+    public var start: TimeInterval
+    public var end: TimeInterval
+
+    public init(key: String, start: TimeInterval, end: TimeInterval) {
+        self.key = key; self.start = start; self.end = end
+    }
+}
+
+/// The rules for splitting the call side of a transcript by voice.
+public enum VoiceSplit {
+    /// Maps the diarizer's own speaker IDs to `s1`, `s2`… in order of each one's first speech.
+    public static func keys(from segments: [(id: String, start: TimeInterval)]) -> [String: String] {
+        var first: [String: (start: TimeInterval, order: Int)] = [:]
+        for (i, s) in segments.enumerated() {
+            if let f = first[s.id], f.start <= s.start { continue }
+            first[s.id] = (s.start, first[s.id]?.order ?? i)
+        }
+        let ordered = first.sorted { ($0.value.start, $0.value.order) < ($1.value.start, $1.value.order) }
+        return Dictionary(uniqueKeysWithValues: ordered.enumerated().map { ($1.key, "s\($0 + 1)") })
+    }
+
+    /// The voice of each word (one line's words): the key whose segments overlap it most.
+    /// A word no segment covers takes the key of the nearest word that has one, else nil.
+    public static func assign(_ words: [Word], to segments: [VoiceSegment]) -> [String?] {
+        var keys: [String?] = words.map { w in
+            var overlap: [String: TimeInterval] = [:]
+            for s in segments {
+                let o = min(w.end, s.end) - max(w.start, s.start)
+                if o > 0 { overlap[s.key, default: 0] += o }
+            }
+            return overlap.max { $0.value != $1.value ? $0.value < $1.value : $0.key > $1.key }?.key
+        }
+        let covered = keys
+        for i in keys.indices where covered[i] == nil {
+            let nearest = covered.indices.filter { covered[$0] != nil }
+                .min { abs($0 - i) != abs($1 - i) ? abs($0 - i) < abs($1 - i) : $0 < $1 }
+            keys[i] = nearest.flatMap { covered[$0] }
+        }
+        return keys
+    }
+
+    /// Folds a voice with under `minTalk` of talk into another when every one of its
+    /// segments is within `gap` of a segment of one single other voice. Such a voice is a
+    /// piece of that voice, not a person.
+    public static func mergeFragments(_ segments: [VoiceSegment], minTalk: TimeInterval = 5, gap: TimeInterval = 1) -> [VoiceSegment] {
+        var talk: [String: TimeInterval] = [:]
+        for s in segments { talk[s.key, default: 0] += s.end - s.start }
+        var target: [String: String] = [:]
+        for (key, total) in talk where total < minTalk {
+            var common: Set<String>?
+            for s in segments where s.key == key {
+                let near = Set(segments.filter {
+                    $0.key != key && $0.start - gap <= s.end && s.start - gap <= $0.end
+                }.map(\.key))
+                common = common.map { $0.intersection(near) } ?? near
+            }
+            if let common, common.count == 1, let one = common.first { target[key] = one }
+        }
+        return segments.map { VoiceSegment(key: target[$0.key] ?? $0.key, start: $0.start, end: $0.end) }
+            .sorted { $0.start < $1.start }
+    }
+
+    /// Each voice's talk time and its sample: the 5 to 8 s window inside one segment that
+    /// holds the most confident words, or the voice's longest segment when none reaches 5 s.
+    /// `keys` is each of `words`' voice, in the same order.
+    public static func info(_ segments: [VoiceSegment], words: [Word], keys: [String?]) -> [String: VoiceInfo] {
+        var out: [String: VoiceInfo] = [:]
+        for key in Set(segments.map(\.key)) {
+            let mine = segments.filter { $0.key == key }.sorted { $0.start < $1.start }
+            let clear = zip(words, keys).filter { $1 == key && $0.confidence >= TranscriptLayout.lowConfidence }.map(\.0)
+            var best: (count: Int, window: [TimeInterval])?
+            for s in mine where s.end - s.start >= 5 {
+                let starts = [s.start] + clear.filter { $0.start >= s.start && $0.start < s.end }.map(\.start)
+                for candidate in starts {
+                    let a = max(s.start, min(candidate, s.end - 8))
+                    let b = min(a + 8, s.end)
+                    let count = clear.filter { $0.start >= a && $0.end <= b }.count
+                    if best == nil || count > best!.count { best = (count, [a, b]) }
+                }
+            }
+            let longest = mine.max { $0.end - $0.start < $1.end - $1.start }!
+            out[key] = VoiceInfo(talk: mine.reduce(0) { $0 + $1.end - $1.start },
+                                 sample: best?.window ?? [longest.start, longest.end])
+        }
+        return out
+    }
+}
+
+extension TranscriptBuilder {
+    /// Splits a built transcript's call lines by voice: a line breaks where the voice changes,
+    /// keeping its words, order, and times. Mic lines and the removed echo are left alone.
+    /// With no segments the transcript comes back unchanged.
+    public static func withVoices(_ t: Transcript, segments: [VoiceSegment]) -> Transcript {
+        guard !segments.isEmpty else { return t }
+        let merged = VoiceSplit.mergeFragments(segments)
+        var lines: [TranscriptLine] = []
+        var allWords: [Word] = []
+        var allKeys: [String?] = []
+        for line in t.lines {
+            guard line.side == .them else { lines.append(line); continue }
+            let keys = VoiceSplit.assign(line.words, to: merged)
+            allWords += line.words; allKeys += keys
+            var run: [Word] = []
+            var runKey: String?
+            for (w, k) in zip(line.words, keys) {
+                if !run.isEmpty && k != runKey {
+                    lines.append(TranscriptLine(side: .them, words: run, speaker: runKey)); run = []
+                }
+                runKey = k; run.append(w)
+            }
+            if !run.isEmpty { lines.append(TranscriptLine(side: .them, words: run, speaker: runKey)) }
+        }
+        // At equal start times my line comes first.
+        let ordered = lines.enumerated().sorted { a, b in
+            if a.element.start != b.element.start { return a.element.start < b.element.start }
+            if a.element.side != b.element.side { return a.element.side == .me }
+            return a.offset < b.offset
+        }.map(\.element)
+        var out = t
+        out.lines = ordered
+        out.voices = VoiceSplit.info(merged, words: allWords, keys: allKeys)
+        out.voiceError = nil
+        return out
+    }
+}

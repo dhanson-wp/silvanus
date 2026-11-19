@@ -71,3 +71,72 @@ func interjectionComparesVoice() {
     #expect(blocks.map(\.text) == ["So we plan to ship on Friday.", "Yeah"])
     #expect(blocks.map(\.speaker) == ["Speaker 1", "Speaker 2"])
 }
+
+// MARK: Splitting the call side by voice
+
+private func words(_ spans: [(TimeInterval, TimeInterval)], confidence: Float = 1) -> [Word] {
+    spans.enumerated().map { Word(text: "w\($0.offset)", start: $0.element.0, end: $0.element.1, confidence: confidence) }
+}
+
+@Test("Voices are numbered in order of first speech")
+func keysInOrderOfFirstSpeech() {
+    let keys = VoiceSplit.keys(from: [(id: "7", start: 5), (id: "2", start: 1), (id: "7", start: 9)])
+    #expect(keys == ["2": "s1", "7": "s2"])
+}
+
+@Test("A word takes the voice that overlaps it most")
+func wordsTakeOverlappingVoice() {
+    let segs = [VoiceSegment(key: "s1", start: 0, end: 3), VoiceSegment(key: "s2", start: 4, end: 8)]
+    #expect(VoiceSplit.assign(words([(0, 0.3), (5, 5.3)]), to: segs) == ["s1", "s2"])
+}
+
+@Test("A word in a gap between voices takes its nearest neighbor's voice")
+func uncoveredWordTakesNeighbor() {
+    let segs = [VoiceSegment(key: "s1", start: 0, end: 2), VoiceSegment(key: "s1", start: 2.2, end: 4)]
+    let w = words([(0.5, 0.8), (2.0, 2.2), (3, 3.3)])
+    #expect(VoiceSplit.assign(w, to: segs) == ["s1", "s1", "s1"])
+    #expect(VoiceSplit.assign(words([(9, 9.3)]), to: segs) == [nil])
+}
+
+@Test("A call line splits where the voice changes; mic lines stay")
+func linesSplitWhereVoiceChanges() {
+    let callWords = words([(0, 0.3), (1, 1.3), (5, 5.3), (6, 6.3)])
+    let me = line(.me, "Hello there", at: 3)
+    let t = Transcript(lines: [me, TranscriptLine(side: .them, words: callWords)], engine: "test")
+    let segs = [VoiceSegment(key: "s1", start: 0, end: 2), VoiceSegment(key: "s2", start: 4, end: 8)]
+    let out = TranscriptBuilder.withVoices(t, segments: segs)
+    #expect(out.lines.map(\.side) == [.them, .me, .them])
+    #expect(out.lines.map(\.speaker) == ["s1", nil, "s2"])
+    #expect(out.lines[0].words.count == 2 && out.lines[2].words.count == 2)
+    #expect(out.lines[1] == me)
+    #expect(Set(out.voices.keys) == ["s1", "s2"])
+}
+
+@Test("A short voice that only ever sits beside one other voice merges into it")
+func shortFragmentMerges() {
+    let near1 = [VoiceSegment(key: "s1", start: 0, end: 10), VoiceSegment(key: "s3", start: 10.5, end: 11.5),
+                 VoiceSegment(key: "s1", start: 12, end: 20), VoiceSegment(key: "s3", start: 20.5, end: 21.5)]
+    #expect(Set(VoiceSplit.mergeFragments(near1).map(\.key)) == ["s1"])
+    let both = [VoiceSegment(key: "s1", start: 0, end: 10), VoiceSegment(key: "s3", start: 10.5, end: 11.5),
+                VoiceSegment(key: "s2", start: 12, end: 20)]
+    #expect(Set(VoiceSplit.mergeFragments(both).map(\.key)) == ["s1", "s2", "s3"])
+}
+
+@Test("A voice's sample is a 5 to 8 second stretch inside one segment")
+func sampleWindowIsFiveToEightSeconds() {
+    let segs = [VoiceSegment(key: "s1", start: 0, end: 3), VoiceSegment(key: "s1", start: 10, end: 30)]
+    let w = (0..<40).map { Word(text: "w", start: 10 + Double($0) * 0.5, end: 10 + Double($0) * 0.5 + 0.3) }
+    let info = VoiceSplit.info(segs, words: w, keys: Array(repeating: "s1", count: w.count))
+    let s = info["s1"]!.sample
+    #expect(info["s1"]!.talk == 23)
+    #expect(s[0] >= 10 && s[1] <= 30)
+    #expect((5...8).contains(s[1] - s[0]))
+    let short = VoiceSplit.info([VoiceSegment(key: "s2", start: 1, end: 4), VoiceSegment(key: "s2", start: 6, end: 7)], words: [], keys: [])
+    #expect(short["s2"]!.sample == [1, 4])
+}
+
+@Test("With no voices the transcript is unchanged")
+func noVoicesKeepsOldBehavior() {
+    let t = Transcript(lines: [line(.me, "Hi", at: 0), line(.them, "Hello there", at: 1)], engine: "test")
+    #expect(TranscriptBuilder.withVoices(t, segments: []) == t)
+}
