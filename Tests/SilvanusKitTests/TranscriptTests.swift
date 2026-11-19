@@ -28,6 +28,20 @@ func wordPieces() {
     #expect(TranscriptBuilder.words(fromTokens: digits).map(\.text) == ["in", "27", "minutes"])
 }
 
+@Test("A bare space piece starts the next word, and a short pause inside a word keeps it whole")
+func wordPiecesFromARealCall() {
+    typealias Token = (text: String, start: TimeInterval, end: TimeInterval, confidence: Float)
+    // The speech model sends a lone space before some words: "the" + " " + "es" "p" "res" "so".
+    let spaced: [Token] = [(" the", 0, 0.08, 1), (" ", 0.08, 0.16, 1), ("es", 0.16, 0.24, 1), ("p", 0.24, 0.32, 1),
+                           ("res", 0.32, 0.4, 1), ("so", 0.4, 0.48, 1), (" ", 0.5, 0.58, 1), ("vers", 0.58, 0.7, 1),
+                           ("us", 0.7, 0.8, 1), ("▁", 0.8, 0.85, 1), ("tea", 0.85, 1, 1)]
+    #expect(TranscriptBuilder.words(fromTokens: spaced).map(\.text) == ["the", "espresso", "versus", "tea"])
+    // Pieces of one word 0.32 s apart stay one word; a long pause still starts a new one.
+    let paused: [Token] = [(" really", 0, 0.32, 1), (" f", 0.32, 0.64, 1), ("ar", 0.96, 1.28, 1), (" with", 1.28, 1.6, 1),
+                           ("out", 3, 3.2, 1)]
+    #expect(TranscriptBuilder.words(fromTokens: paused).map(\.text) == ["really", "far", "with", "out"])
+}
+
 @Test("A pause starts a new line")
 func linesSplitOnPause() {
     let w = testWords("one two three", from: 0) + testWords("four five", from: 5)

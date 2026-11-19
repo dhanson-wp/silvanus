@@ -49,19 +49,30 @@ public struct Transcript: Codable, Equatable, Sendable {
 }
 
 public enum TranscriptBuilder {
+    /// A pause longer than this between two pieces starts a new word even without a space.
+    /// Pieces of one word can come 0.32 s apart ("f", "ar"), so it's well over that.
+    public static let wordGap: TimeInterval = 1
+
     /// Joins ASR word pieces into words. Pieces that start a word begin with
-    /// "▁" or a space (SentencePiece); the rest continue the previous word.
+    /// "▁" or a space (SentencePiece); the rest continue the previous word. A piece
+    /// that is only the space ("▁", then "es", "p", "res", "so") starts the word after it.
     public static func words(fromTokens tokens: [(text: String, start: TimeInterval, end: TimeInterval, confidence: Float)],
                              offset: TimeInterval = 0) -> [Word] {
         var out: [Word] = []
+        var spaceBefore = false
         for t in tokens {
-            let startsWord = t.text.hasPrefix("▁") || t.text.hasPrefix(" ")
+            let startsWord = spaceBefore || t.text.hasPrefix("▁") || t.text.hasPrefix(" ")
             let piece = t.text.replacingOccurrences(of: "▁", with: "").trimmingCharacters(in: .whitespaces)
-            guard !piece.isEmpty else { continue }
+            guard !piece.isEmpty else {
+                // A bare space: the next piece starts a word.
+                if !t.text.isEmpty { spaceBefore = true }
+                continue
+            }
+            spaceBefore = false
             let prev = out.last?.text.last
             // Digits and letters never share a word ("in" + "27" is two words), and a long gap starts a new one.
             let kindChange = prev.map { ($0.isLetter && piece.first!.isNumber) || ($0.isNumber && piece.first!.isLetter) } ?? false
-            let gap = piece.first?.isPunctuation == false && out.last.map { $0.end < t.start - 0.3 } == true
+            let gap = piece.first?.isPunctuation == false && out.last.map { $0.end < t.start - wordGap } == true
             if startsWord || out.isEmpty || kindChange || gap {
                 out.append(Word(text: piece, start: t.start + offset, end: t.end + offset, confidence: t.confidence))
             } else {

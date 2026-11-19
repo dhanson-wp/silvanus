@@ -168,14 +168,39 @@ func paragraphsBreakLongTurns() {
     #expect(paragraphs.flatMap(\.words).count == lines.flatMap(\.words).count)
 }
 
-@Test("Paragraphs keep every word in order, so a click on any word still finds its time")
+@Test("Paragraphs keep every word with its time, so a click on any word still finds it")
 func paragraphsKeepWords() {
     let lines = [line(.me, "So", at: 0), line(.them, "Yes.", at: 0.5), line(.me, "Let me", at: 1), line(.me, "share.", at: 2)]
     let t = Transcript(lines: lines, engine: "test")
     let blocks = TranscriptLayout.blocks(t, me: "Me")
-    #expect(TranscriptLayout.words(blocks) == lines.flatMap(\.words))
-    #expect(blocks.map(\.firstWord) == [0, 1, 2])
-    #expect(t.markdown(me: "Sam Rivera") == "[00:00] **Sam Rivera:** So\n\n[00:00] **Them:** Yes.\n\n[00:01] **Sam Rivera:** Let me share.")
+    let words = TranscriptLayout.words(blocks)
+    #expect(words.count == 5 && Set(words.map(\.start)) == Set(lines.flatMap(\.words).map(\.start)))
+    #expect(blocks.map(\.firstWord) == [0, 4])
+    #expect(blocks.allSatisfy { block in block.words.indices.allSatisfy { words[block.firstWord + $0] == block.words[$0] } })
+    #expect(t.markdown(me: "Sam Rivera") == "[00:00] **Sam Rivera:** So Let me share.\n\n[00:00] **Them:** Yes.")
+}
+
+@Test("A short reply said over the other side waits until their paragraph ends")
+func paragraphsHoldInterjections() {
+    let lines = [
+        line(.them, "We could ship the export first", at: 0),
+        line(.me, "Yeah.", at: 3),
+        line(.them, "and add the live sync later.", at: 4),
+        // Said over the end of their sentence.
+        line(.me, "Um", at: 6),
+        line(.them, "That keeps it small.", at: 8),
+        // A reply that's more than a few words is a turn of its own.
+        line(.me, "That works for me, let's do it.", at: 11),
+        line(.them, "Great.", at: 15),
+    ]
+    let paragraphs = TranscriptLayout.paragraphs(lines)
+    // The held replies follow the paragraph, and my next turn joins them.
+    #expect(paragraphs.map(\.text) == ["We could ship the export first and add the live sync later. That keeps it small.",
+                                       "Yeah. Um That works for me, let's do it.", "Great."])
+    #expect(paragraphs.map(\.side) == [.them, .me, .them])
+    #expect(paragraphs.flatMap(\.words).count == lines.flatMap(\.words).count)
+    // A short line that isn't said over anyone stays where it is.
+    #expect(TranscriptLayout.paragraphs([line(.them, "Questions?", at: 0), line(.me, "No.", at: 2)]).map(\.text) == ["Questions?", "No."])
 }
 
 @Test("Times read aloud", arguments: [(0.0, "0 seconds"), (1, "1 second"), (14.9, "14 seconds"), (60, "1 minute"),

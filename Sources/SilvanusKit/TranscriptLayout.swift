@@ -55,21 +55,50 @@ extension TranscriptLayout {
     /// A paragraph that has run this long ends at its next line.
     public static let paragraphLength: TimeInterval = 60
 
+    /// A line this short from one side ("Yeah.", "Um", "Sorry. Go on.") said over the other
+    /// side (it starts before their last word ends, or cuts into their sentence) doesn't
+    /// break up their paragraph.
+    public static let interjection = 3
+
     /// The lines as paragraphs, for the Transcript page and `transcript.md`: one side's
     /// consecutive lines join while the pause between them is short (`paragraphPause`),
     /// so a turn reads as one paragraph, not a row of fragments ("So", "Let me"). A
     /// paragraph that has run a minute ends at its next line, so a long turn still breaks
-    /// up. Lines with no words are skipped; the words keep their order.
+    /// up. A short line from the other side said over a paragraph (`interjection`) waits,
+    /// and follows the paragraph once it ends; a short reply between sentences stays put. Lines with no words
+    /// are skipped; no word is lost, and each keeps its time.
     public static func paragraphs(_ lines: [TranscriptLine]) -> [TranscriptLine] {
+        let lines = lines.filter { !$0.words.isEmpty }
+        func joins(_ line: TranscriptLine, _ paragraph: TranscriptLine) -> Bool {
+            paragraph.side == line.side && line.start - paragraph.end <= paragraphPause
+                && paragraph.end - paragraph.start < paragraphLength
+        }
         var out: [TranscriptLine] = []
-        for line in lines where !line.words.isEmpty {
-            if let last = out.last, last.side == line.side,
-               line.start - last.end <= paragraphPause, last.end - last.start < paragraphLength {
+        var held: [TranscriptLine] = []
+        func add(_ line: TranscriptLine) {
+            if let last = out.last, joins(line, last) { out[out.count - 1].words += line.words } else { out.append(line) }
+        }
+        func flush() {
+            let waiting = held
+            held = []
+            for line in waiting { add(line) }
+        }
+        for (index, line) in lines.enumerated() {
+            if let last = out.last, last.side != line.side, line.words.count <= interjection,
+               line.start < last.end || !(last.words.last?.text.last.map { ".?!".contains($0) } ?? false),
+               let next = lines[(index + 1)...].first(where: { $0.side == last.side || $0.words.count > interjection }),
+               next.side == last.side, joins(next, last) {
+                held.append(line)
+                continue
+            }
+            if let last = out.last, joins(line, last) {
                 out[out.count - 1].words += line.words
             } else {
-                out.append(line)
+                flush()
+                add(line)
             }
         }
+        flush()
         return out
     }
 }
