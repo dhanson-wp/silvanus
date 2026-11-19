@@ -344,7 +344,7 @@ Acceptance:
 - [self] Events come from EventKit, read-only, from 1 day back to 14 days ahead.
 - [snap] Before the calendar is connected, the card offers Connect Calendar.
 Status: done
-Note: the menu bar menu doesn't list the next events yet. Contacts photos and the hover names are still to check with a real calendar and Contacts.
+Note: the menu bar menu doesn't list the next events yet. Checked with a real calendar on 2026-11-18: the week and the circles show, but hovering a circle doesn't show the name yet (the circles sit inside the row's button, and its own help tip wins). Real Contacts photos are still to check.
 
 ### S-024 Stop automatically when the call ends
 As the user, the recording stops when the call app releases the mic near the event's end.
