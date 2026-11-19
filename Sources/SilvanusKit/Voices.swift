@@ -105,6 +105,8 @@ public enum VoiceSplit {
             }
             if let common, common.count == 1, let one = common.first { target[key] = one }
         }
+        // Only into a voice that stays: a voice being merged away can't take another in.
+        target = target.filter { target[$0.value] == nil }
         return segments.map { VoiceSegment(key: target[$0.key] ?? $0.key, start: $0.start, end: $0.end) }
             .sorted { $0.start < $1.start }
     }

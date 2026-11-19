@@ -140,3 +140,22 @@ func noVoicesKeepsOldBehavior() {
     let t = Transcript(lines: [line(.me, "Hi", at: 0), line(.them, "Hello there", at: 1)], engine: "test")
     #expect(TranscriptBuilder.withVoices(t, segments: []) == t)
 }
+
+@Test("Two short voices that only border each other both stay")
+func mutualShortFragmentsStay() {
+    let segs = [VoiceSegment(key: "s3", start: 0, end: 2), VoiceSegment(key: "s4", start: 2.5, end: 4.5)]
+    #expect(VoiceSplit.mergeFragments(segs) == segs)
+}
+
+@Test("A chain of short voices never merges into a voice that was itself merged away")
+func chainDoesNotLeaveStrayKey() {
+    let segs = [VoiceSegment(key: "C", start: 0, end: 20), VoiceSegment(key: "B", start: 20.5, end: 21.5),
+                VoiceSegment(key: "A", start: 22, end: 23), VoiceSegment(key: "C", start: 30, end: 40),
+                VoiceSegment(key: "B", start: 40.5, end: 41.5)]
+    let out = VoiceSplit.mergeFragments(segs)
+    let keys = Set(out.map(\.key))
+    #expect(!keys.contains("B"))
+    #expect(keys.contains("C"))
+    // A did not follow B: B no longer exists, so nothing may point at it.
+    #expect(out.first { $0.start == 22 }?.key == "A")
+}
