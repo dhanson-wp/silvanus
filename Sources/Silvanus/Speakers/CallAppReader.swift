@@ -11,16 +11,28 @@ import Synchronization
 ///
 /// It reads every second, or twice as long as the last read took when that's longer, one read
 /// at a time: a slow app is read less often, so the reading never takes much of the Mac. While
-/// the clock is held (Pause, audio lost) it reads nothing. A reading with no call window, or
-/// without Accessibility, is written as not ok, so the vote never takes a gap for evidence.
+/// the clock is held (Pause, audio lost), or once the setting is turned off, it reads nothing.
+/// A reading with no call window, without Accessibility, or cut off partway, is written as not
+/// ok, so the vote never takes a gap or half a tree for evidence.
 /// What the window shows is read by `CallAppTree` (SilvanusKit).
 @MainActor
 final class CallAppReader {
     /// Where readings come from. `live` reads the call app through Accessibility; the
     /// self-test gives a fake, so no check ever reads another app's window.
+    /// One copy of the call app's call windows. `complete` is false when the copy stopped
+    /// early (an Accessibility call timed out, or the element budget ran out with elements
+    /// left): a cut-off tree can drop a tile, and a three-person call read as two would name
+    /// the wrong person, so such a reading is written as not ok.
+    struct Copy: Sendable {
+        var app: String
+        var kind: CallAppKind
+        var windows: [CallAppWindow]
+        var complete = true
+    }
+
     struct Source {
         /// The call app's call windows now, or nil when no call window is open.
-        var windows: @MainActor () async -> (app: String, kind: CallAppKind, windows: [CallAppWindow])?
+        var windows: @MainActor () async -> Copy?
         /// Whether Accessibility is allowed. Reading it never prompts.
         var trusted: @MainActor () -> Bool
     }
@@ -39,14 +51,18 @@ final class CallAppReader {
     private let source: Source
     private let clock: CaptureClock
     private let write: (CallAppSample) -> Void
+    /// Whether the setting is still on, asked before every reading.
+    private let enabled: () -> Bool
     /// The wall clock the recording's clock is read at. The self-test sets it.
     var now: () -> Date = Date.init
     private var task: Task<Void, Never>?
     private var stopped = false
 
-    init(source: Source, clock: CaptureClock, write: @escaping (CallAppSample) -> Void) {
+    init(source: Source, clock: CaptureClock, enabled: @escaping () -> Bool = { true },
+         write: @escaping (CallAppSample) -> Void) {
         self.source = source
         self.clock = clock
+        self.enabled = enabled
         self.write = write
     }
 
@@ -68,11 +84,11 @@ final class CallAppReader {
         task = nil
     }
 
-    /// One reading, written unless the clock is held or the reader stopped meanwhile. Returns
-    /// how long the read took, in seconds.
+    /// One reading, written unless the setting is off, the clock is held, or the reader stopped
+    /// meanwhile. Returns how long the read took, in seconds.
     @discardableResult
     func poll() async -> TimeInterval {
-        guard !stopped, let t = clock.captured(at: now()) else { return 0 }
+        guard !stopped, enabled(), let t = clock.captured(at: now()) else { return 0 }
         guard source.trusted() else {
             write(CallAppSample(t: t, ok: false))
             return 0
@@ -80,8 +96,8 @@ final class CallAppReader {
         let began = ContinuousClock.now
         let found = await source.windows()
         let seconds = (ContinuousClock.now - began) / .seconds(1)
-        guard !stopped else { return seconds }
-        guard let found else {
+        guard !stopped, enabled() else { return seconds }
+        guard let found, found.complete else {
             write(CallAppSample(t: t, ok: false))
             return seconds
         }
@@ -96,7 +112,7 @@ final class CallAppReader {
 /// (nothing in the app is clicked or changed). The frontmost running Zoom or Chromium browser
 /// with a call window wins. The copy is bounded: at most 4 windows, 1,500 elements and 14
 /// levels for Zoom, 4,000 elements and 40 levels for Meet, and every Accessibility call gives up
-/// after 0.3 s. Chromium builds a page's tree only when an assistive app asks, so each browser
+/// after 0.3 s; a copy cut short by either says so (`Copy.complete`). Chromium builds a page's tree only when an assistive app asks, so each browser
 /// process is asked once (AXManualAccessibility), the way screen readers do.
 nonisolated enum CallAppAccessibility {
     /// A running app that may hold a call.
@@ -118,7 +134,7 @@ nonisolated enum CallAppAccessibility {
     /// The running call apps, frontmost first. Reads the workspace on the main actor, then
     /// copies the tree off it, since each Accessibility call can wait on the call app.
     @MainActor
-    static func read() async -> (app: String, kind: CallAppKind, windows: [CallAppWindow])? {
+    static func read() async -> CallAppReader.Copy? {
         let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
         let apps = NSWorkspace.shared.runningApplications.compactMap { app -> App? in
             guard let id = app.bundleIdentifier, let kind = CallAppKind.kind(bundleID: id) else { return nil }
@@ -131,7 +147,7 @@ nonisolated enum CallAppAccessibility {
 
     /// The first app, in order, with a call window: its call windows, copied.
     @concurrent
-    private static func copy(_ apps: [App]) async -> (app: String, kind: CallAppKind, windows: [CallAppWindow])? {
+    private static func copy(_ apps: [App]) async -> CallAppReader.Copy? {
         for target in apps {
             let app = AXUIElementCreateApplication(target.pid)
             AXUIElementSetMessagingTimeout(app, timeout)
@@ -142,13 +158,13 @@ nonisolated enum CallAppAccessibility {
                 if ask { AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue) }
             }
             let zoom = target.kind == .zoom
-            var budget = zoom ? 1_500 : 4_000
+            var walk = Walk(budget: zoom ? 1_500 : 4_000)
             let copied = windows.prefix(maxWindows).map { w in
                 CallAppWindow(title: text(attribute(w, kAXTitleAttribute)),
                               identifier: text(attribute(w, kAXIdentifierAttribute)),
-                              tree: node(w, depth: 0, maxDepth: zoom ? 14 : 40, budget: &budget, zoom: zoom))
+                              tree: node(w, depth: 0, maxDepth: zoom ? 14 : 40, walk: &walk, zoom: zoom))
             }
-            return (target.bundleID, target.kind, copied)
+            return CallAppReader.Copy(app: target.bundleID, kind: target.kind, windows: copied, complete: walk.complete)
         }
         return nil
     }
@@ -174,20 +190,39 @@ nonisolated enum CallAppAccessibility {
         return s.count > 300 ? String(s.prefix(300)) : s
     }
 
+    /// How much of the copy is left, and whether it has run whole so far.
+    private struct Walk {
+        var budget: Int
+        /// False once an Accessibility call timed out or the budget ran out with elements left.
+        var complete = true
+
+        /// An app that stops answering ends the copy, and the copy isn't whole.
+        mutating func timedOut() {
+            budget = 0
+            complete = false
+        }
+    }
+
     /// One element and what's under it, bounded in depth and in elements (Zoom's toolbar lists
-    /// itself as its own child). An app that stops answering ends the copy.
-    private static func node(_ e: AXUIElement, depth: Int, maxDepth: Int, budget: inout Int, zoom: Bool) -> AXNode {
-        budget -= 1
+    /// itself as its own child). A timeout, or elements left when the budget runs out, marks
+    /// the copy incomplete; the depth bound doesn't (it's where the call apps' tiles end).
+    private static func node(_ e: AXUIElement, depth: Int, maxDepth: Int, walk: inout Walk, zoom: Bool) -> AXNode {
+        walk.budget -= 1
         AXUIElementSetMessagingTimeout(e, timeout)
         var raw: CFArray?
         let result = AXUIElementCopyMultipleAttributeValues(e, keys as CFArray, AXCopyMultipleAttributeOptions(rawValue: 0), &raw)
-        if result == .cannotComplete { budget = 0 }
+        if result == .cannotComplete { walk.timedOut() }
         let values = (raw as? [AnyObject]) ?? []
-        // A missing attribute comes back as an AXValue error: only real values count.
+        // A missing attribute comes back as an AXValue error: only real values count. One that
+        // timed out ends the copy.
         func at(_ i: Int) -> AnyObject? {
             guard i < values.count else { return nil }
             let v = values[i]
-            if CFGetTypeID(v) == AXValueGetTypeID(), AXValueGetType(v as! AXValue) == .axError { return nil }
+            if CFGetTypeID(v) == AXValueGetTypeID(), AXValueGetType(v as! AXValue) == .axError {
+                var error = AXError.success
+                if AXValueGetValue(v as! AXValue, .axError, &error), error == .cannotComplete { walk.timedOut() }
+                return nil
+            }
             return v
         }
         let role = text(at(0)) ?? ""
@@ -199,10 +234,13 @@ nonisolated enum CallAppAccessibility {
         // are buttons. The gallery around the tiles is a tab group too ("Gallery view"), so only
         // a described tile stops the walk.
         if zoom, role == "AXTabGroup", n.description?.contains(",") == true { return n }
-        guard depth < maxDepth, budget > 0, let kids = at(7) as? [AXUIElement], !kids.isEmpty else { return n }
+        guard depth < maxDepth, let kids = at(7) as? [AXUIElement], !kids.isEmpty else { return n }
         for kid in kids {
-            if budget <= 0 { break }
-            n.children.append(node(kid, depth: depth + 1, maxDepth: maxDepth, budget: &budget, zoom: zoom))
+            if walk.budget <= 0 {
+                walk.complete = false
+                break
+            }
+            n.children.append(node(kid, depth: depth + 1, maxDepth: maxDepth, walk: &walk, zoom: zoom))
         }
         return n
     }

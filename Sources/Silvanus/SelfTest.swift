@@ -2678,7 +2678,7 @@ enum SelfTest {
         let zoom = [CallAppWindow(title: "Zoom Meeting", identifier: "zm.meeting", tree: AXNode(role: "AXWindow", children: [
             tile("Sam Rivera", talking: true), tile("Priya Shah"), tile("Jordan Lee (me)"),
         ]))]
-        let fake = CallAppReader.Source(windows: { reads.count += 1; return ("us.zoom.xos", .zoom, zoom) }, trusted: { true })
+        let fake = CallAppReader.Source(windows: { reads.count += 1; return CallAppReader.Copy(app: "us.zoom.xos", kind: .zoom, windows: zoom) }, trusted: { true })
         let start = Date(timeIntervalSince1970: 1_793_975_400)
         func meeting() -> String? {
             let m = Meeting(info: MeetingInfo(title: "Acme kickoff", start: start))
@@ -2734,7 +2734,7 @@ enum SelfTest {
         check("no window is logged as not ok", log.count == 5 && log.last?.ok == false && log.last?.t == 10
               && log.last?.speaking == [] && log.last?.participants == [], "\(log.suffix(1))")
 
-        let untrusted = CallAppReader(source: .init(windows: { reads.count += 1; return ("us.zoom.xos", .zoom, zoom) },
+        let untrusted = CallAppReader(source: .init(windows: { reads.count += 1; return CallAppReader.Copy(app: "us.zoom.xos", kind: .zoom, windows: zoom) },
                                                     trusted: { false }), clock: clock) {
             try? library.appendCallApp($0, for: id)
         }
@@ -2745,6 +2745,15 @@ enum SelfTest {
         check("without Accessibility nothing is read, and the line says so",
               log.count == 6 && log.last?.ok == false && reads.count == beforeUntrusted, "\(log.suffix(1))")
 
+        let cutOff = CallAppReader(source: .init(windows: {
+            CallAppReader.Copy(app: "us.zoom.xos", kind: .zoom, windows: zoom, complete: false)
+        }, trusted: { true }), clock: clock) { try? library.appendCallApp($0, for: id) }
+        cutOff.now = { now }
+        await cutOff.poll()
+        log = library.readCallAppLog(id: id)
+        check("an incomplete read is logged as not ok", log.count == 7 && log.last?.ok == false
+              && log.last?.speaking == [] && log.last?.participants == [], "\(log.suffix(1))")
+
         check("the next reading waits a second, or twice a slow read's time",
               CallAppReader.delay(after: 0.1) == 1 && CallAppReader.delay(after: 0.8) == 1.6,
               "\(CallAppReader.delay(after: 0.1)), \(CallAppReader.delay(after: 0.8))")
@@ -2752,13 +2761,13 @@ enum SelfTest {
         // A read in flight when the reader stops is dropped: nothing lands after Stop.
         let slow = CallAppReader(source: .init(windows: {
             try? await Task.sleep(for: .milliseconds(200))
-            return ("us.zoom.xos", .zoom, zoom)
+            return CallAppReader.Copy(app: "us.zoom.xos", kind: .zoom, windows: zoom)
         }, trusted: { true }), clock: clock) { try? library.appendCallApp($0, for: id) }
         slow.start()
         try? await Task.sleep(for: .milliseconds(50))
         slow.stop()
         try? await Task.sleep(for: .milliseconds(400))
-        check("a reader that stops mid-read writes nothing more", library.readCallAppLog(id: id).count == 6,
+        check("a reader that stops mid-read writes nothing more", library.readCallAppLog(id: id).count == 7,
               "\(library.readCallAppLog(id: id).count) lines")
 
         // The recorder: a reader only with the setting on (and Accessibility allowed).
@@ -2779,7 +2788,7 @@ enum SelfTest {
               "\(reads.count) reads")
 
         AppDefaults.readCallApp = true
-        recorder.callAppSource = CallAppReader.Source(windows: { reads.count += 1; return ("us.zoom.xos", .zoom, zoom) },
+        recorder.callAppSource = CallAppReader.Source(windows: { reads.count += 1; return CallAppReader.Copy(app: "us.zoom.xos", kind: .zoom, windows: zoom) },
                                                       trusted: { false })
         let denied = await record()
         check("…nor without Accessibility",
@@ -2797,6 +2806,22 @@ enum SelfTest {
         try? await Task.sleep(for: .milliseconds(1_200))
         check("…and stops reading when the recording stops", reads.count == readsAtStop,
               "\(reads.count - readsAtStop) reads after Stop")
+
+        // The setting turned off mid-recording stops the reading at once, not at Stop.
+        if let mid = meeting() {
+            try? recorder.start(into: mid)
+            await poll { library.readCallAppLog(id: mid).count == 1 }
+            AppDefaults.readCallApp = false
+            let readsAtOff = reads.count, linesAtOff = library.readCallAppLog(id: mid).count
+            try? await Task.sleep(for: .milliseconds(2_300))
+            check("turning the setting off mid-recording stops reading",
+                  linesAtOff == 1 && reads.count == readsAtOff && library.readCallAppLog(id: mid).count == 1,
+                  "\(linesAtOff) lines at off, \(reads.count - readsAtOff) reads and \(library.readCallAppLog(id: mid).count) lines after")
+            recorder.stop()
+            await poll(timeout: 10) { recorder.phase == .idle }
+        } else {
+            check("turning the setting off mid-recording stops reading", false, "no meeting")
+        }
     }
 
     /// What goes wrong live, acted out with fake captures: a microphone that won't start or

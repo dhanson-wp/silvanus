@@ -274,7 +274,7 @@ final class Recorder {
         callAppReader?.stop()
         callAppReader = nil
         guard AppDefaults.readCallApp, callAppSource.trusted(), let library else { return }
-        let reader = CallAppReader(source: callAppSource, clock: clock) { sample in
+        let reader = CallAppReader(source: callAppSource, clock: clock, enabled: { AppDefaults.readCallApp }) { sample in
             do { try library.appendCallApp(sample, for: id) } catch { print("RECORDER couldn't log the call app for \(id): \(error)") }
         }
         reader.start()
