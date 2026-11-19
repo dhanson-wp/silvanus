@@ -115,9 +115,42 @@ extension AppDefaults {
     }
 
     /// Who is who in a meeting's transcript, for the model that writes to-dos and summaries.
-    static func speakers(_ info: MeetingInfo, me: String = meName) -> Todos.Speakers {
+    /// `transcript` adds the call side's voices: the named people, and whether any is "Speaker N".
+    static func speakers(_ info: MeetingInfo, me: String = meName, transcript: Transcript? = nil) -> Todos.Speakers {
         let names = speakerNames(info, me: me)
-        return Todos.Speakers(me: names.me, name: userName, them: names.them)
+        let voices = transcript.map { VoiceNames.callSide($0, speakers: info.speakers) } ?? (named: [], unnamed: false)
+        return Todos.Speakers(me: names.me, name: userName, them: names.them, others: voices.named, unnamed: voices.unnamed)
+    }
+
+    /// Every name the user goes by, for telling them apart from the people on the call: the
+    /// mic side's label, their real name, and the names in their own addresses.
+    static var myNames: [String] {
+        [meName, userName].filter { !$0.isEmpty } + ownAddresses.sorted().map(SpeakerNames.personName)
+    }
+
+    static let tellSpeakersApartKey = "speakers.tellApart"
+    static let readCallAppKey = "speakers.readCallApp"
+    static let rememberVoicesKey = "speakers.remember"
+
+    /// Settings > Speakers > Tell Speakers Apart: the after-call pass splits the call side
+    /// into voices. On until it's turned off.
+    static var tellSpeakersApart: Bool {
+        get { shared.object(forKey: tellSpeakersApartKey) as? Bool ?? true }
+        set { shared.set(newValue, forKey: tellSpeakersApartKey) }
+    }
+
+    /// Settings > Speakers > Name speakers from Zoom and Meet: read who the call app shows
+    /// as talking while recording. Off until it's turned on.
+    static var readCallApp: Bool {
+        get { shared.object(forKey: readCallAppKey) as? Bool ?? false }
+        set { shared.set(newValue, forKey: readCallAppKey) }
+    }
+
+    /// Settings > Speakers > Remember Voices: teach and match saved voices. On until it's
+    /// turned off; turning it off keeps what's saved.
+    static var rememberVoices: Bool {
+        get { shared.object(forKey: rememberVoicesKey) as? Bool ?? true }
+        set { shared.set(newValue, forKey: rememberVoicesKey) }
     }
 
     static var appearance: AppearanceChoice {

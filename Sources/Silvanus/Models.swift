@@ -737,8 +737,9 @@ extension AppModel {
     @ObservationIgnored private static var servicesStarted = false
 
     /// Once per process, when the app's model is made: the recording controls' window, and the
-    /// launch pass that finishes recordings cut off by a quit or crash (not in checks or
-    /// snapshots, which drive the recorder themselves).
+    /// launch pass that finishes recordings cut off by a quit or crash, and saved voices from
+    /// an older voice model rebuilt in the background (not in checks or snapshots, which
+    /// drive the recorder themselves).
     func startRecordingServices() {
         guard !Self.servicesStarted else { return }
         Self.servicesStarted = true
@@ -747,6 +748,7 @@ extension AppModel {
         detector = makeDetector()
         if !SelfTest.requested && !Snapshot.requested {
             recorder.recoverInterrupted(library: library)
+            SpeakerPass.rebuildStaleAtLaunch(library: library)
             // Checks and snapshots drive their own detector with a fake probe.
             detector?.start()
         }

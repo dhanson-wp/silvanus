@@ -159,3 +159,20 @@ func chainDoesNotLeaveStrayKey() {
     // A did not follow B: B no longer exists, so nothing may point at it.
     #expect(out.first { $0.start == 22 }?.key == "A")
 }
+
+@Test("The call side's named voices come once each, in order of first speech, and unnamed ones are flagged")
+func callSideNames() {
+    func line(_ side: Side, _ start: TimeInterval, _ speaker: String?) -> TranscriptLine {
+        TranscriptLine(side: side, words: [Word(text: "Hi.", start: start, end: start + 0.5)], speaker: speaker)
+    }
+    let t = Transcript(lines: [line(.them, 0, "s2"), line(.me, 1, nil), line(.them, 2, "s1"), line(.them, 3, "s3"),
+                               line(.them, 4, "s2")], engine: "test")
+    let named = VoiceNames.callSide(t, speakers: ["me": "Jordan Lee", "s1": "Sam Rivera", "s2": "Priya Shah", "s3": "sam rivera"])
+    #expect(named.named == ["Priya Shah", "Sam Rivera"])
+    #expect(!named.unnamed)
+    let some = VoiceNames.callSide(t, speakers: ["s1": "Sam Rivera", "s2": " "])
+    #expect(some.named == ["Sam Rivera"])
+    #expect(some.unnamed)
+    let none = VoiceNames.callSide(Transcript(lines: [line(.them, 0, nil)], engine: "test"), speakers: [:])
+    #expect(none.named.isEmpty && !none.unnamed)
+}

@@ -1,15 +1,17 @@
 import Foundation
 import SilvanusKit
 
-/// Splits a meeting's call audio into voices, headless.
+/// Tells a meeting's speakers apart and names them, headless.
 ///
 ///   APP_STORE=<dir> APP_SPEAKERS=<meeting id> Silvanus
-/// stitches the meeting's audio when `audio/system.caf` isn't there yet, splits it into
-/// voices (loading the diarizer model, downloading it the first time), saves
-/// `<meeting>/voices.json`, and prints one line per voice: its key and talk time.
+/// stitches the meeting's audio when `audio/system.caf` isn't there yet, then runs the
+/// after-call pass's speakers step (`SpeakerPass.run`) on its transcript: splits the call
+/// side into voices (loading the diarizer model, downloading it the first time), names each
+/// one, and saves `voices.json`, `meeting.json`, and the transcript. It prints one line per
+/// voice: `s1  42.0s  Sam Rivera  (callApp)`. The meeting needs a transcript (APP_TRANSCRIBE).
 /// An existing `audio/system.caf` is reused as is, not stitched again.
 /// APP_SPEAKERS_THRESHOLD (Double), APP_SPEAKERS_MIN, APP_SPEAKERS_MAX, and APP_SPEAKERS_COUNT
-/// (Int) try other clustering settings (see `VoiceSplitter.Clustering`; the default is 0.6,
+/// (Int) try other clustering settings (see `VoiceSplitter.Clustering`; the default is 0.8,
 /// and a higher threshold gives more voices). They are printed on the SPEAKERS line.
 /// Never opens the microphone or call audio.
 enum SpeakersCommand {
@@ -31,6 +33,10 @@ enum SpeakersCommand {
         let library = MeetingLibrary(root: Store.root)
         guard let audio = library.audioURL(for: id) else {
             print("SPEAKERS FAIL no meeting \(id)")
+            return 1
+        }
+        guard let transcript = library.readTranscript(id: id) else {
+            print("SPEAKERS FAIL no transcript for \(id): run APP_TRANSCRIBE first")
             return 1
         }
         do {
@@ -57,15 +63,24 @@ enum SpeakersCommand {
                             clustering.maxSpeakers.map { "max \($0)" }, clustering.numSpeakers.map { "count \($0)" }]
                 .compactMap { $0 }
             let custom = !settings.isEmpty
-            let (_, voices) = try await splitter.split(system, clustering: custom ? clustering : nil)
-            try library.saveMeetingVoices(voices, for: id)
-            print("SPEAKERS \(voices.voices.count) voices in \(Int(Date().timeIntervalSince(started))) s, settings: \(custom ? settings.joined(separator: ", ") : "default")")
-            for key in voices.voices.keys.sorted(by: { (VoiceNames.ordinal($0) ?? 0) < (VoiceNames.ordinal($1) ?? 0) }) {
-                let segments = voices.voices[key]?.segments ?? []
-                let talk = segments.reduce(0) { $0 + ($1[1] - $1[0]) }
-                print(String(format: "%@  %.1fs  %d segments", key, talk, segments.count))
+            let split = SpeakerPass.Split(run: { url in
+                try await VoiceSplitter.shared.split(url, clustering: custom ? clustering : nil)
+            })
+            let t = await SpeakerPass.run(meetingID: id, library: library, transcript: transcript, systemTrack: system,
+                                          split: split, me: AppDefaults.meName)
+            if let error = t.voiceError {
+                print("SPEAKERS FAIL \(error)")
+                return 1
             }
-            return voices.voices.isEmpty ? 1 : 0
+            let speakers = library.meeting(id: id)?.info.speakers ?? [:]
+            print("SPEAKERS \(t.voices.count) voices in \(Int(Date().timeIntervalSince(started))) s, settings: \(custom ? settings.joined(separator: ", ") : "default")")
+            for key in t.voices.keys.sorted(by: { (VoiceNames.ordinal($0) ?? 0) < (VoiceNames.ordinal($1) ?? 0) }) {
+                guard let voice = t.voices[key] else { continue }
+                let name = speakers[key] ?? "Speaker \(VoiceNames.ordinal(key) ?? 1)"
+                let source = voice.naming.source?.rawValue ?? voice.naming.suggestion.map { "suggested: \($0)" } ?? "unnamed"
+                print(String(format: "%@  %.1fs  %@  (%@)", key, voice.talk, name, source))
+            }
+            return t.voices.isEmpty ? 1 : 0
         } catch {
             print("SPEAKERS FAIL \(error.localizedDescription)")
             return 1

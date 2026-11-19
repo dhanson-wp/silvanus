@@ -151,6 +151,7 @@ enum SelfTest {
             await checkRecording(model: model)
             await checkCalendar(model: model)
             await checkComingUpWeek(model: model)
+            await checkSpeakers(model: model)
             if ProcessInfo.processInfo.environment["APP_SELFTEST_AUDIO"] == "1" {
                 await checkAfterCall(model: model)
                 await checkRecordedSpeech(model: model)
@@ -1561,8 +1562,9 @@ enum SelfTest {
             .save(in: dir)
 
         do {
+            // No voice split here: it would load (and the first time download) the diarizer.
             let t = try await AfterCall.run(meetingID: meeting.id, library: model.library, transcriber: .shared,
-                                            me: AppDefaults.meName)
+                                            me: AppDefaults.meName, split: nil)
             let mine = t.lines.filter { $0.side == .me }.map(\.text).joined(separator: " ")
             let theirs = t.lines.filter { $0.side == .them }.map(\.text).joined(separator: " ")
             let removed = t.removedEcho.map(\.text).joined(separator: " ")
@@ -1588,6 +1590,152 @@ enum SelfTest {
         print("AFTERCALL took \(String(format: "%.1f", Date().timeIntervalSince(started))) s")
         try? model.library.moveToTrash(meeting.id)
         try? FileManager.default.removeItem(at: audio)
+        model.reload()
+    }
+
+    /// Speakers in the after-call pass (S-016, S-019, S-021), with a fake voice split: never
+    /// the diarizer, never a download. A fixture `call-app.jsonl` (Sam Rivera talking 0–20 s,
+    /// Priya Shah 25–45 s) names the voices; then a failed split, a name the user set, Tell
+    /// Speakers Apart off, attendees filled from the call app, and stale saved voices rebuilt.
+    private static func checkSpeakers(model: AppModel) async {
+        let library = model.library
+        let saved = (AppDefaults.tellSpeakersApart, AppDefaults.rememberVoices)
+        defer { (AppDefaults.tellSpeakersApart, AppDefaults.rememberVoices) = saved }
+        AppDefaults.tellSpeakersApart = true
+        AppDefaults.rememberVoices = true
+        try? FileManager.default.removeItem(at: library.root.appending(path: VoiceBook.file))
+
+        let model0 = VoiceSplitter.model
+        let segments = [VoiceSegment(key: "s1", start: 0, end: 20), VoiceSegment(key: "s2", start: 25, end: 45)]
+        let voices = MeetingVoices(model: model0, voices: [
+            "s1": MeetingVoice(embedding: [1, 0, 0], segments: [[0, 20]]),
+            "s2": MeetingVoice(embedding: [0, 1, 0], segments: [[25, 45]]),
+        ])
+        let fake = SpeakerPass.Split { _ in (segments, voices) }
+        struct Broken: LocalizedError { var errorDescription: String? { "The voice model didn't load." } }
+        let broken = SpeakerPass.Split { _ in throw Broken() }
+
+        // One call-side line per second of talk, and one line of mine in the gap.
+        func words(_ from: Int, _ to: Int) -> [Word] {
+            (from..<to).map { Word(text: "word\($0).", start: TimeInterval($0), end: TimeInterval($0) + 0.6, confidence: 0.9) }
+        }
+        let transcript = Transcript(lines: [
+            TranscriptLine(side: .them, words: words(0, 20)),
+            TranscriptLine(side: .me, words: words(21, 24)),
+            TranscriptLine(side: .them, words: words(25, 45)),
+        ], engine: "test")
+        func samples(into id: String) {
+            for t in 0..<45 where t < 20 || t >= 25 {
+                try? library.appendCallApp(CallAppSample(t: TimeInterval(t), app: "Zoom", speaking: [t < 20 ? "Sam Rivera" : "Priya Shah"],
+                                                         participants: ["You", "Sam Rivera", "Priya Shah"], me: "You"), for: id)
+            }
+        }
+        func make(_ id: String, attendees: [String] = [], log: Bool = true, audio: Bool = true) -> URL? {
+            let m = Meeting(info: MeetingInfo(id: id, title: "Acme kickoff", start: Date(timeIntervalSince1970: 1_793_975_400),
+                                              attendees: attendees))
+            guard let folder = try? library.save(m) else { return nil }
+            try? library.saveTranscript(transcript, markdown: transcript.markdown(me: "Me") + "\n", for: id)
+            if log { samples(into: id) }
+            let dir = folder.appending(path: MeetingFolder.audio)
+            if audio {
+                try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                FileManager.default.createFile(atPath: dir.appending(path: "system.caf").path, contents: Data())
+            }
+            return dir.appending(path: "system.caf")
+        }
+
+        let id = "selftest-speakers"
+        guard let system = make(id) else { check("the speakers meeting is saved", false); return }
+        let named = await SpeakerPass.run(meetingID: id, library: library, transcript: transcript, systemTrack: system,
+                                          split: fake, me: "Me")
+        let info = library.meeting(id: id)?.info
+        check("speakers are named from the call app",
+              info?.speakers["s1"] == "Sam Rivera" && info?.speakers["s2"] == "Priya Shah",
+              "\(info?.speakers ?? [:])")
+        check("…and say so", named.voices["s1"]?.naming.source == .callApp && named.voices["s2"]?.naming.source == .callApp,
+              "\(named.voices.mapValues { $0.naming })")
+        let md = library.meeting(id: id)?.transcriptMarkdown ?? ""
+        check("transcript.md uses the names", md.contains("**Sam Rivera:**") && md.contains("**Priya Shah:**"), md)
+        check("transcript.json keeps the voices", library.readTranscript(id: id)?.voices.keys.sorted() == ["s1", "s2"])
+        check("the meeting's voices are saved with it", library.readMeetingVoices(id: id)?.voices.keys.sorted() == ["s1", "s2"])
+        let book = library.readVoiceBook()
+        check("named voices are saved", Set(book.voices.map(\.name)) == ["Sam Rivera", "Priya Shah"],
+              book.voices.map(\.name).joined(separator: ", "))
+        check("people who joined fill an empty attendee list", info?.attendees == ["Sam Rivera", "Priya Shah"],
+              info?.attendees.joined(separator: ", ") ?? "none")
+        let speakers = AppDefaults.speakers(info ?? MeetingInfo(title: "", start: .now), me: "Me", transcript: named)
+        check("the model is told who the named people on the call are", speakers.others == ["Sam Rivera", "Priya Shah"]
+              && !speakers.unnamed, "\(speakers)")
+
+        let failed = await SpeakerPass.run(meetingID: id, library: library, transcript: named, systemTrack: system,
+                                           split: broken, me: "Me")
+        check("a failed split keeps one call side and says so",
+              failed.lines.allSatisfy { $0.speaker == nil } && failed.voices.isEmpty && failed.voiceError != nil
+              && library.readTranscript(id: id)?.voiceError != nil,
+              failed.voiceError ?? "no error")
+
+        if var meeting = library.meeting(id: id) {
+            meeting.info.speakers["s1"] = "Jordan Lee"
+            try? library.saveInfo(meeting)
+        }
+        let rerun = await SpeakerPass.run(meetingID: id, library: library, transcript: failed, systemTrack: system,
+                                          split: fake, me: "Me")
+        let after = library.meeting(id: id)
+        check("names the user set survive a rerun",
+              after?.info.speakers["s1"] == "Jordan Lee" && after?.info.speakers["s2"] == "Priya Shah"
+              && rerun.voices["s1"]?.naming.source == .you && (after?.transcriptMarkdown.contains("**Jordan Lee:**") ?? false),
+              "\(after?.info.speakers ?? [:])")
+        check("…and never teach a saved voice in the pass", !library.readVoiceBook().voices.contains { $0.name == "Jordan Lee" })
+
+        let calendarID = "selftest-speakers-calendar"
+        if let track = make(calendarID, attendees: ["Jordan Lee", "Alex Kim"]) {
+            _ = await SpeakerPass.run(meetingID: calendarID, library: library, transcript: transcript, systemTrack: track,
+                                      split: fake, me: "Me")
+        }
+        check("…and a calendar's attendees are kept",
+              library.meeting(id: calendarID)?.info.attendees == ["Jordan Lee", "Alex Kim"])
+
+        let offID = "selftest-speakers-off"
+        let offTrack = make(offID)
+        AppDefaults.tellSpeakersApart = false
+        let off = await SpeakerPass.runIfOn(meetingID: offID, library: library, transcript: transcript, systemTrack: offTrack,
+                                            split: fake, me: "Me")
+        AppDefaults.tellSpeakersApart = true
+        check("Tell Speakers Apart off skips the split",
+              library.readMeetingVoices(id: offID) == nil && off.voices.isEmpty && library.meeting(id: offID)?.info.speakers.isEmpty == true)
+        let on = await SpeakerPass.runIfOn(meetingID: offID, library: library, transcript: transcript, systemTrack: offTrack,
+                                           split: fake, me: "Me")
+        check("…and on, it runs", library.readMeetingVoices(id: offID) != nil && on.voices.count == 2)
+
+        // Saved voices from an older voice model, rebuilt from the audio still on disk.
+        let goneID = "selftest-speakers-gone"
+        _ = make(goneID, audio: false)
+        let date = Date(timeIntervalSince1970: 1_793_975_400)
+        try? library.saveVoiceBook(VoiceBook(voices: [
+            SavedVoice(name: "Sam Rivera", prints: [
+                VoicePrint(meetingID: id, embedding: [0.5, 0.5, 0], model: "old", date: date),
+                VoicePrint(meetingID: goneID, embedding: [0.5, 0.5, 0], model: "old", date: date),
+            ]),
+            SavedVoice(name: "Casey Park", prints: [VoicePrint(meetingID: goneID, embedding: [0, 0, 1], model: "old", date: date)]),
+        ]))
+        if var meeting = library.meeting(id: id) {
+            meeting.info.speakers["s1"] = "Sam Rivera"
+            try? library.saveInfo(meeting)
+        }
+        let counts = await SpeakerPass.rebuildStale(library: library, split: fake, model: model0)
+        let rebuilt = library.readVoiceBook()
+        let sam = rebuilt.voices.first { $0.name == "Sam Rivera" }
+        check("stale saved voices are rebuilt from audio on disk",
+              sam?.prints.count == 1 && sam?.prints.first?.model == model0 && sam?.prints.first?.meetingID == id
+              && sam?.prints.first?.embedding == [1, 0, 0],
+              "\(sam?.prints.map { "\($0.meetingID) \($0.model)" } ?? [])")
+        check("…a print whose meeting has no audio is removed, and a person left with none",
+              !rebuilt.voices.contains { $0.name == "Casey Park" } && counts.rebuilt == 1 && counts.removed == 2,
+              "\(counts)")
+        check("…and nothing is stale after", rebuilt.stale(model: model0).isEmpty)
+
+        for m in [id, calendarID, offID, goneID] { try? library.moveToTrash(m) }
+        try? FileManager.default.removeItem(at: library.root.appending(path: VoiceBook.file))
         model.reload()
     }
 

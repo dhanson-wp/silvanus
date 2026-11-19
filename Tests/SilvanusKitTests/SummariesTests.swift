@@ -20,6 +20,18 @@ import Testing
         #expect(text.hasSuffix("**Sam Rivera:** Hello."))
     }
 
+    @Test("The summary request says unnamed speakers are unknown, and names the others")
+    func promptsExplainUnnamedSpeakers() {
+        let sentence = "Speaker 1, Speaker 2, and so on are people whose names aren't known; never guess their names."
+        let speakers = Todos.Speakers(me: "Me", name: "Jordan Lee", others: ["Sam Rivera", "Priya Shah"], unnamed: true)
+        for text in [Summaries.request(transcript: "x", speakers: speakers),
+                     TodosAndSummary.request(transcript: "x", speakers: speakers)] {
+            #expect(text.contains(sentence))
+            #expect(text.contains("The other people on the call are Sam Rivera and Priya Shah; each is marked by name in the transcript."))
+        }
+        #expect(!Summaries.request(transcript: "x", speakers: Todos.Speakers(me: "Me", name: "Jordan Lee")).contains(sentence))
+    }
+
     @Test("An empty summary.md gets the new summary")
     func mergeIntoEmpty() {
         #expect(Summaries.merge(existing: "", written: "", generated: "## Overview\nNew.\n") == "## Overview\nNew.\n")

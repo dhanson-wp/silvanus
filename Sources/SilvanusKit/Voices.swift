@@ -37,6 +37,20 @@ public enum VoiceNames {
         return "Speaker \(ordinal(key) ?? 1)"
     }
 
+    /// Who speaks on the call side, for the model: the named voices, each once (by name, case
+    /// folded), in order of first speech, and whether any voice shows as "Speaker N".
+    public static func callSide(_ t: Transcript, speakers: [String: String]) -> (named: [String], unnamed: Bool) {
+        var named: [String] = []
+        var unnamed = false
+        for line in t.lines.sorted(by: { $0.start < $1.start }) where line.side == .them {
+            guard let key = line.speaker else { continue }
+            let name = speakers[key]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if name.isEmpty { unnamed = true; continue }
+            if !named.contains(where: { $0.caseInsensitiveCompare(name) == .orderedSame }) { named.append(name) }
+        }
+        return (named, unnamed)
+    }
+
     /// The number in a voice key: `"s3"` is 3. Nil when the key isn't an "s" and a number.
     public static func ordinal(_ key: String) -> Int? {
         guard key.first == "s" else { return nil }

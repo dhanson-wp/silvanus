@@ -13,7 +13,7 @@ enum TodoWriter {
     @discardableResult
     static func write(id: String, library: MeetingLibrary, me: String = AppDefaults.meName, ask: Ask) async throws -> String? {
         guard let meeting = library.meeting(id: id), !meeting.transcriptMarkdown.isEmpty else { return nil }
-        let speakers = AppDefaults.speakers(meeting.info, me: me)
+        let speakers = AppDefaults.speakers(meeting.info, me: me, transcript: library.readTranscript(id: id))
         let answer = try await ask(Todos.system, Todos.request(transcript: meeting.transcriptMarkdown, notes: meeting.notes,
                                                                speakers: speakers))
         return try save(Todos.parse(answer), id: id, library: library)
@@ -38,7 +38,7 @@ enum SummaryWriter {
     static func write(id: String, library: MeetingLibrary, me: String = AppDefaults.meName,
                       ask: TodoWriter.Ask) async throws -> String? {
         guard let meeting = library.meeting(id: id), !meeting.transcriptMarkdown.isEmpty else { return nil }
-        let speakers = AppDefaults.speakers(meeting.info, me: me)
+        let speakers = AppDefaults.speakers(meeting.info, me: me, transcript: library.readTranscript(id: id))
         let answer = try await ask(Summaries.system, Summaries.request(transcript: meeting.transcriptMarkdown, notes: meeting.notes,
                                                                        speakers: speakers))
         let generated = Summaries.parse(answer)
@@ -63,7 +63,7 @@ enum AfterCallWriter {
     static func write(id: String, library: MeetingLibrary, me: String = AppDefaults.meName,
                       ask: TodoWriter.Ask) async throws -> (todo: String, summary: String)? {
         guard let meeting = library.meeting(id: id), !meeting.transcriptMarkdown.isEmpty else { return nil }
-        let speakers = AppDefaults.speakers(meeting.info, me: me)
+        let speakers = AppDefaults.speakers(meeting.info, me: me, transcript: library.readTranscript(id: id))
         let answer = try await ask(TodosAndSummary.system,
                                    TodosAndSummary.request(transcript: meeting.transcriptMarkdown, notes: meeting.notes,
                                                            speakers: speakers))

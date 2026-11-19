@@ -28,11 +28,18 @@ public enum Todos {
         public var name: String
         /// The call side's label: the one other person's name, or "Them".
         public var them: String
+        /// The named voices on the call side, each once, in order of first speech.
+        public var others: [String]
+        /// True when a call voice has no name and shows as "Speaker N".
+        public var unnamed: Bool
 
-        public init(me: String = "Me", name: String = "", them: String = SpeakerNames.them) {
+        public init(me: String = "Me", name: String = "", them: String = SpeakerNames.them,
+                    others: [String] = [], unnamed: Bool = false) {
             self.me = me
             self.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
             self.them = them
+            self.others = others
+            self.unnamed = unnamed
         }
 
         /// Who is who, for the model. `reading` is what the user will read ("list", "summary").
@@ -50,13 +57,30 @@ public enum Todos {
                         + "one person, not two.")
                 }
             }
-            if them == SpeakerNames.them {
+            if !others.isEmpty || unnamed {
+                // The call side is split by voice: each line says who, so "Them" isn't in it.
+                if others.count == 1 {
+                    lines.append(unnamed ? "\(others[0]) is on the call, marked by name in the transcript."
+                                         : "\"\(others[0])\" is the other person on the call.")
+                } else if others.count > 1 {
+                    lines.append("The other people on the call are \(Self.list(others)); each is marked by name in the transcript.")
+                }
+                if unnamed {
+                    lines.append("Speaker 1, Speaker 2, and so on are people whose names aren't known; never guess their names.")
+                }
+            } else if them == SpeakerNames.them {
                 lines.append("Everyone else on the call is marked \"\(them)\". That may be one person or several, "
                     + "and the transcript doesn't say which of them is speaking.")
             } else {
                 lines.append("\"\(them)\" is the other person on the call.")
             }
             return lines
+        }
+
+        /// "A and B", or "A, B, and C".
+        static func list(_ names: [String]) -> String {
+            guard names.count > 2 else { return names.joined(separator: " and ") }
+            return names.dropLast().joined(separator: ", ") + ", and " + names.last!
         }
 
         private static func key(_ text: String) -> String {

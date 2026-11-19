@@ -21,10 +21,13 @@ enum AfterCall {
     }
 
     /// `me` names the mic side when the meeting doesn't (`AppDefaults.meName` in the app).
+    /// `split` tells the call side's speakers apart after the words (`SpeakerPass`), when Tell
+    /// Speakers Apart is on and the call side was recorded; nil skips it.
     /// `progress` gets the whole pass's progress, 0…1: stitching, the speech model (its
-    /// download the first time), each side's words, then saving. Called on any thread.
+    /// download the first time), each side's words, the speakers, then saving. Called on any thread.
     @discardableResult
     static func run(meetingID: String, library: MeetingLibrary, transcriber: Transcriber, me: String,
+                    split: SpeakerPass.Split? = .live,
                     progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws -> Transcript {
         guard let notes = library.notesURL(for: meetingID), library.folderExists(for: meetingID) else {
             throw Failure.noMeeting(meetingID)
@@ -70,10 +73,14 @@ enum AfterCall {
         // Whole seconds, as the JSON keeps them, so what this returns is what's on disk.
         transcript.processedAt = Date(timeIntervalSince1970: transcript.processedAt.timeIntervalSince1970.rounded(.down))
 
+        // The call side split by voice and named; it saves the names in meeting.json.
+        transcript = await SpeakerPass.runIfOn(meetingID: meetingID, library: library, transcript: transcript,
+                                               systemTrack: stitched.system, split: split, me: me)
+        progress(0.95)
+
         // Read again just before writing, so a rename made meanwhile is kept.
         guard var meeting = library.meeting(id: meetingID) else { throw Failure.noMeeting(meetingID) }
-        let names = AppDefaults.speakerNames(meeting.info, me: me)
-        try library.saveTranscript(transcript, markdown: transcript.markdown(me: names.me, them: names.them) + "\n",
+        try library.saveTranscript(transcript, markdown: SpeakerPass.markdown(transcript, info: meeting.info, me: me),
                                    for: meetingID)
         meeting.info.asr = ASRInfo(engine: Transcriber.engine, model: Transcriber.model, processedAt: transcript.processedAt)
         try library.saveInfo(meeting)

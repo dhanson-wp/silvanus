@@ -53,6 +53,36 @@ import Testing
             .contains("one person, not two"))
     }
 
+    @Test("The request says unnamed speakers are unknown, and never to guess")
+    func promptsExplainUnnamedSpeakers() {
+        let sentence = "Speaker 1, Speaker 2, and so on are people whose names aren't known; never guess their names."
+        let text = Todos.request(transcript: "x", speakers: Todos.Speakers(me: "Me", name: "Sam Rivera", unnamed: true))
+        #expect(text.contains(sentence))
+        #expect(!text.contains("marked \"Them\""))
+        // No voices: SILV-1's sentences, and no Speaker N.
+        let plain = Todos.request(transcript: "x", speakers: Todos.Speakers(me: "Me", name: "Sam Rivera"))
+        #expect(!plain.contains(sentence))
+        #expect(plain.contains("marked \"Them\". That may be one person or several"))
+    }
+
+    @Test("The request names the other people on the call")
+    func promptsNameOthers() {
+        let two = Todos.request(transcript: "x", speakers: Todos.Speakers(me: "Me", name: "Jordan Lee",
+                                                                         others: ["Sam Rivera", "Priya Shah"]))
+        #expect(two.contains("The other people on the call are Sam Rivera and Priya Shah; each is marked by name in the transcript."))
+        #expect(!two.contains("Speaker 1"))
+        #expect(!two.contains("marked \"Them\""))
+        let three = Todos.request(transcript: "x", speakers: Todos.Speakers(others: ["Sam Rivera", "Priya Shah", "Alex Kim"],
+                                                                           unnamed: true))
+        #expect(three.contains("The other people on the call are Sam Rivera, Priya Shah, and Alex Kim;"))
+        #expect(three.contains("never guess their names."))
+        let one = Todos.request(transcript: "x", speakers: Todos.Speakers(others: ["Sam Rivera"]))
+        #expect(one.contains("\"Sam Rivera\" is the other person on the call."))
+        let oneAndMore = Todos.request(transcript: "x", speakers: Todos.Speakers(others: ["Sam Rivera"], unnamed: true))
+        #expect(oneAndMore.contains("Sam Rivera is on the call, marked by name in the transcript."))
+        #expect(!oneAndMore.contains("the other person"))
+    }
+
     @Test("A first list, or one I never touched, is replaced by the new answer")
     func untouchedListIsReplaced() {
         let old = "- [ ] Sam: send the plan\n"
