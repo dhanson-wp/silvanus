@@ -143,6 +143,22 @@ func speakerNamesFromAttendees() {
     #expect(them(["priya@acme.test", "jordan@acme.test"], speakers: ["them": "Acme team"]) == "Acme team")
 }
 
+@Test("A one-on-one never puts me on the call side")
+func oneOnOneLeavesMeOut() {
+    let start = Date(timeIntervalSince1970: 1_700_000_000)
+    // A calendar that gives addresses, mine first, as Google's do.
+    let info = MeetingInfo(title: "Sam / Priya sync", start: start, attendees: ["sam.rivera@acme.test", "priya.natarajan@acme.test"])
+    func them(own: Set<String> = [], name: String = "") -> String {
+        SpeakerNames.resolve(info: info, defaultMe: "Me", ownAddresses: own, myName: name).them
+    }
+    // Known by my address, or by my name (Settings, or this Mac's account name): the other person.
+    #expect(them(own: ["sam.rivera@acme.test"]) == "Priya Natarajan")
+    #expect(them(name: "Sam Rivera") == "Priya Natarajan")
+    // Not known at all: Them, never "Sam Rivera and Priya Natarajan".
+    #expect(them() == "Them")
+    #expect(!them().contains("Sam"))
+}
+
 @Test("One side's lines join into a paragraph while its pauses are short")
 func paragraphsJoinShortPauses() {
     let lines = [
