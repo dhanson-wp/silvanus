@@ -15,8 +15,6 @@ public struct ReviewRow: Equatable, Identifiable, Sendable {
 }
 
 public enum SpeakerReview {
-    /// Voices under this much talk never go on the card.
-    public static let minTalk: TimeInterval = 5
     public static let maxSuggestions = 6
     public static let quoteLength = 120
 
@@ -24,11 +22,11 @@ public enum SpeakerReview {
         !(speakers[key]?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
     }
 
-    /// The voices with at least 5 s of talk and no name, in order of first speech.
+    /// The substantial voices (`SpeakerNaming.isSubstantial`) with no name, in order of first speech.
     public static func rows(_ t: Transcript, speakers: [String: String], joined: [String], invitees: [String],
                             book: VoiceBook, myNames: [String]) -> [ReviewRow] {
         let mine = Set(myNames.map { $0.lowercased() })
-        return t.voices.keys.filter { !isNamed($0, speakers) && t.voices[$0]!.talk >= minTalk }
+        return t.voices.keys.filter { !isNamed($0, speakers) && SpeakerNaming.isSubstantial($0, in: t.voices) }
             .sorted { (VoiceNames.ordinal($0) ?? .max, $0) < (VoiceNames.ordinal($1) ?? .max, $1) }
             .map { key in
                 let info = t.voices[key]!
@@ -44,7 +42,7 @@ public enum SpeakerReview {
 
     /// Whether any voice would be on the card.
     public static func needsNames(_ t: Transcript, speakers: [String: String]) -> Bool {
-        t.voices.contains { !isNamed($0.key, speakers) && $0.value.talk >= minTalk }
+        t.voices.contains { !isNamed($0.key, speakers) && SpeakerNaming.isSubstantial($0.key, in: t.voices) }
     }
 
     /// `text` cut to 120 characters on a word boundary, with "…".

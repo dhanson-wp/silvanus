@@ -30,6 +30,17 @@ struct SpeakerReviewTests {
         #expect(!SpeakerReview.needsNames(t, speakers: ["s1": "Sam Rivera", "s2": "Priya Shah"]))
     }
 
+    @Test("A scrap on a long call gets no row; a real voice does")
+    func rowsSkipScraps() {
+        var t = transcript()
+        t.voices = ["s1": VoiceInfo(talk: 400, sample: [0, 6]), "s2": VoiceInfo(talk: 12.5, sample: [20, 26])]
+        #expect(SpeakerReview.rows(t, speakers: ["s1": "Sam Rivera"], joined: [], invitees: [], book: VoiceBook(), myNames: []).isEmpty)
+        #expect(!SpeakerReview.needsNames(t, speakers: ["s1": "Sam Rivera"]))
+        t.voices["s2"] = VoiceInfo(talk: 40, sample: [20, 26])
+        #expect(SpeakerReview.rows(t, speakers: ["s1": "Sam Rivera"], joined: [], invitees: [], book: VoiceBook(), myNames: []).map(\.id) == ["s2"])
+        #expect(SpeakerReview.needsNames(t, speakers: ["s1": "Sam Rivera"]))
+    }
+
     @Test("Suggestions run own, joined, invitees, saved, without duplicates or my names")
     func suggestionsOrder() {
         let book = VoiceBook(voices: [SavedVoice(name: "Casey Park"), SavedVoice(name: "Alex Kim")])

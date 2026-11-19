@@ -24,6 +24,9 @@ actor VoiceSplitter {
         try await OfflineDiarizerManager(config: .default).prepareModels()
     }
 
+    /// FluidAudio's own 0.6 merged distinct people on real calls; 0.8 separated them.
+    static let defaultThreshold = 0.8
+
     /// Clustering settings to try instead of the app's default (a headless debug path).
     /// `threshold` is a cosine similarity in (0, 1.41]: FluidAudio cuts the clustering at
     /// distance sqrt(2 - 2 * threshold), so higher gives more speakers and lower gives fewer.
@@ -36,9 +39,10 @@ actor VoiceSplitter {
 
     /// Who spoke when in one audio file, with each voice's embedding (from its first
     /// segment: in 0.13.5 every segment of a cluster carries the cluster's average).
-    /// `clustering` overrides the default settings; nil keeps them.
+    /// `clustering` overrides the default settings (threshold 0.8 unless it gives one); nil keeps them.
     func split(_ url: URL, clustering: Clustering? = nil) async throws -> (segments: [VoiceSegment], voices: MeetingVoices) {
         var config = OfflineDiarizerConfig.default
+        config.clustering.threshold = Self.defaultThreshold
         if let c = clustering {
             if let t = c.threshold { config.clustering.threshold = t }
             config.clustering.minSpeakers = c.minSpeakers

@@ -52,6 +52,45 @@ import Testing
         #expect(r.teach.isEmpty)
     }
 
+    /// Voices with their own talk times, one other participant who joined.
+    func talks(_ talks: [String: TimeInterval]) -> NamingInput {
+        var base = input(keys: [], samples: [CallAppSample(t: 0, participants: ["Alex Kim", "Jordan Lee"], me: "Alex Kim")])
+        for (i, (k, t)) in talks.sorted(by: { $0.key < $1.key }).enumerated() {
+            let start = Double(i) * 1000
+            base.segments.append(VoiceSegment(key: k, start: start, end: start + t))
+            base.info[k] = VoiceInfo(talk: t, sample: [start, start + 8])
+            base.embeddings[k] = [1, 0]
+        }
+        return base
+    }
+
+    @Test("Stray scraps don't stop the one other person naming every voice")
+    func scrapsDontBlockOnlyOther() {
+        let r = SpeakerNaming.name(talks(["s1": 398, "s2": 8, "s3": 12.5]))
+        #expect(r.names == ["s1": "Jordan Lee", "s2": "Jordan Lee", "s3": "Jordan Lee"])
+        #expect(r.info.values.allSatisfy { $0.naming.source == .onlyOther })
+    }
+
+    @Test("A real second voice blocks the one other person")
+    func realSecondVoiceBlocksOnlyOther() {
+        let r = SpeakerNaming.name(talks(["s1": 398, "s2": 40]))
+        #expect(r.names.isEmpty)
+        #expect(r.info.values.allSatisfy { $0.naming.source != .onlyOther })
+    }
+
+    @Test("A voice is substantial at 30 s, or at 5 % of the talk, and never under 5 s")
+    func smallShareStillCountsWhenLong() {
+        let long = talks(["s1": 3347 - 86, "s2": 86]).info
+        #expect(SpeakerNaming.isSubstantial("s2", in: long))
+        let short = talks(["s1": 1790 - 29, "s2": 29]).info
+        #expect(!SpeakerNaming.isSubstantial("s2", in: short))
+        let share = talks(["s1": 80, "s2": 20]).info
+        #expect(SpeakerNaming.isSubstantial("s2", in: share))
+        let tiny = talks(["s1": 10, "s2": 4]).info
+        #expect(!SpeakerNaming.isSubstantial("s2", in: tiny))
+        #expect(!SpeakerNaming.isSubstantial("s9", in: tiny))
+    }
+
     @Test("The one other person who joined names the one voice")
     func onlyOtherFromJoined() {
         let samples = [CallAppSample(t: 0, participants: ["Alex Kim", "Jordan Lee"], me: "Alex Kim")]
@@ -61,7 +100,7 @@ import Testing
         #expect(r.teach.isEmpty)
     }
 
-    @Test("Two voices with real talk never take the one other person")
+    @Test("Two substantial voices never take the one other person")
     func onlyOtherNeedsOneVoice() {
         let samples = [CallAppSample(t: 0, participants: ["Alex Kim", "Jordan Lee"], me: "Alex Kim")]
         let r = SpeakerNaming.name(input(keys: ["s1", "s2"], talk: 30, samples: samples))

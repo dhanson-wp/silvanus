@@ -36,14 +36,26 @@ public struct NamingResult: Equatable, Sendable {
 
 /// Decides each call voice's name: the call app's vote, then a saved voice, then the one other person.
 public enum SpeakerNaming {
-    /// A voice with at least this much talk counts as a real voice in the call.
+    /// A voice with less talk than this is never a real voice in the call.
     public static let reviewMinTalk: TimeInterval = 5
+    /// A voice with this much talk is substantial on its own.
+    public static let substantialTalk: TimeInterval = 30
+    /// Or when it holds this share of all the call's talk.
+    public static let substantialShare = 0.05
+
+    /// Whether voice `key` is a real person in the call, not a stray scrap: at least 5 s of
+    /// talk, and either 30 s or 5 % of everything said.
+    public static func isSubstantial(_ key: String, in info: [String: VoiceInfo]) -> Bool {
+        guard let talk = info[key]?.talk, talk >= reviewMinTalk else { return false }
+        let total = info.values.reduce(0) { $0 + $1.talk }
+        return talk >= substantialTalk || talk >= substantialShare * total
+    }
 
     public static func name(_ input: NamingInput) -> NamingResult {
         var result = NamingResult(info: input.info)
         let keys = input.info.keys.sorted { (VoiceNames.ordinal($0) ?? .max, $0) < (VoiceNames.ordinal($1) ?? .max, $1) }
 
-        let realVoices = keys.filter { (input.info[$0]?.talk ?? 0) >= reviewMinTalk }.count
+        let realVoices = keys.filter { isSubstantial($0, in: input.info) }.count
         var onlyOther: String?
         if realVoices < 2 {
             if input.samples.contains(where: \.ok) {
