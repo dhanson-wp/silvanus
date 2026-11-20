@@ -3432,7 +3432,15 @@ enum SelfTest {
         try? FileManager.default.removeItem(at: book)
         let scratch = Store.root.appending(path: "say-speakers")
         try? FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: scratch) }
+        let first = "selftest-spoken-speakers", second = "selftest-spoken-speakers-again"
+        // Cleans up on every return, a failed one too.
+        defer {
+            print("SPEAKERS took \(String(format: "%.1f", Date().timeIntervalSince(started))) s")
+            for id in [first, second] { try? library.moveToTrash(id) }
+            try? FileManager.default.removeItem(at: book)
+            try? FileManager.default.removeItem(at: scratch)
+            model.reload()
+        }
 
         /// One meeting whose call track is `turns`, spoken one after another with a second
         /// between; with `log`, a call-app reading every half second names who's talking.
@@ -3447,9 +3455,17 @@ enum SelfTest {
                 let say = Process()
                 say.executableURL = URL(fileURLWithPath: "/usr/bin/say")
                 say.arguments = ["-v", says[turn.name] ?? "Samantha", "-o", url.path, "--data-format=LEF32@16000", turn.text]
-                try? say.run()
+                do {
+                    try say.run()
+                } catch {
+                    check("say speaks the test turns", false, error.localizedDescription)
+                    return nil
+                }
                 say.waitUntilExit()
-                guard let clip = readMono(url) else { return nil }
+                guard say.terminationStatus == 0, let clip = readMono(url) else {
+                    check("say speaks the test turns", false, "say exited \(say.terminationStatus) for \(says[turn.name] ?? "?")")
+                    return nil
+                }
                 let seconds = Double(clip.frameLength) / TrackFormat.sampleRate
                 clips.append((at, clip))
                 spans[turn.name, default: []].append([at, at + seconds])
@@ -3495,7 +3511,6 @@ enum SelfTest {
             return (keys, transcript)
         }
 
-        let first = "selftest-spoken-speakers", second = "selftest-spoken-speakers-again"
         guard let one = await meeting(first, title: "Acme kickoff", turns: [
             (sam, "Thanks for joining the kickoff, everyone. I want to walk through the launch plan, the budget for the "
                 + "spring campaign, and who owns each part of the work before we leave today. It should take about half an hour."),
@@ -3512,7 +3527,7 @@ enum SelfTest {
             (sam, "It does. Thanks for keeping us on track, Priya. I'll send the notes from this call around in an hour, "
                 + "with the owners and the dates next to each item, so we all work from the same list."),
         ], log: true), let t1 = one.transcript else {
-            check("say makes the speakers' speech", false)
+            check("the first spoken meeting is made and transcribed", false)
             return
         }
         let voices1 = library.readMeetingVoices(id: first)?.voices ?? [:]
@@ -3547,7 +3562,7 @@ enum SelfTest {
             (priya, "Sounds good to me. I'll book thirty minutes for the Thursday after the launch, and bring the numbers "
                 + "from the first few days so we can decide what to change in the second email."),
         ], log: false), let t2 = two.transcript else {
-            check("say makes the second meeting's speech", false)
+            check("the second spoken meeting is made and transcribed", false)
             return
         }
         let voices2 = library.readMeetingVoices(id: second)?.voices ?? [:]
@@ -3582,10 +3597,6 @@ enum SelfTest {
         } else {
             check("each person has a voice in both meetings", false, "\(one.keys) \(two.keys)")
         }
-        print("SPEAKERS took \(String(format: "%.1f", Date().timeIntervalSince(started))) s")
-        for id in [first, second] { try? library.moveToTrash(id) }
-        try? FileManager.default.removeItem(at: book)
-        model.reload()
     }
 
     /// A file's first channel at 16 kHz, or nil.

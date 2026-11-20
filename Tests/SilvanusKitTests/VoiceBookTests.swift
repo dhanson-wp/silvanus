@@ -65,15 +65,19 @@ import Testing
         #expect(book([("Sam Rivera", t + margin / 2)]).match(query, model: "m") == VoiceMatch(name: nil, suggestion: "Sam Rivera"))
     }
 
-    @Test("Tuned on spoken audio: the same voice across meetings names, two different voices don't even suggest")
-    func tunedOnSpokenAudio() {
-        // The audio self-test's measurements: the same voice 0.03 apart across meetings, two
-        // different voices 0.54 or more apart.
-        #expect(book([("Sam Rivera", 0.03)]).match(query, model: "m") == VoiceMatch(name: "Sam Rivera", suggestion: nil))
-        #expect(book([("Sam Rivera", 0.54)]).match(query, model: "m") == VoiceMatch(name: nil, suggestion: nil))
-        // Never looser than the splitter: two voices it keeps apart in one call (more than
-        // 1 - VoiceSplitter.defaultThreshold, 0.2) are never named as one person across calls.
-        #expect(t <= 0.2)
+    @Test("Tuned on measured voices: the same person across meetings names, different people don't even suggest")
+    func tunedOnMeasuredVoices() {
+        // Spoken test voices: the same voice 0.018 apart across meetings, different voices
+        // 0.543 or more. Recorded calls: one person 0.157 apart across calls, different people 0.548 or more.
+        let same: [Float] = [0.018, 0.157], different: [Float] = [0.543, 0.548]
+        for d in same {
+            #expect(book([("Sam Rivera", d)]).match(query, model: "m") == VoiceMatch(name: "Sam Rivera", suggestion: nil))
+        }
+        for d in different {
+            #expect(book([("Sam Rivera", d)]).match(query, model: "m") == VoiceMatch(name: nil, suggestion: nil))
+        }
+        // The rule: the same person under the threshold, different people beyond it and the margin.
+        #expect(same.allSatisfy { $0 < t } && different.allSatisfy { $0 > t + margin })
     }
 
     @Test("A print from another model never matches")

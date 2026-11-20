@@ -40,14 +40,15 @@ public struct VoiceMatch: Equatable, Sendable {
     }
 }
 
-/// When a new voice is a saved one, as cosine distance (docs/FIXLOG.md, 2026-11-19): a saved
-/// voice names a new one only as close as the splitter keeps one voice in a call (its 0.8
-/// similarity is distance 0.2), and by `margin` over the runner-up; up to `threshold + margin`
-/// it's only a suggestion. On spoken audio the same voice measured 0.03 apart across meetings
-/// and two different voices 0.54 or more; on real calls, splitting at distance 0.4 merged
-/// different people, so the old 0.65 would have named strangers.
+/// When a new voice is a saved one, as cosine distance (docs/FIXLOG.md, 2026-11-19). The
+/// threshold sits between how far one person drifts across meetings and how close two
+/// different people come. On spoken test voices the same voice measured about 0.02 apart
+/// across meetings and different voices 0.54 or more; on recorded calls one person measured
+/// about 0.16 across calls and different people 0.55 or more. A saved voice names a new one
+/// within `threshold` and by `margin` over the runner-up; up to `threshold + margin` it's
+/// only a suggestion.
 public enum VoiceSimilarity {
-    public static let threshold: Float = 0.2
+    public static let threshold: Float = 0.3
     public static let margin: Float = 0.1
 
     /// 1 minus cosine similarity. Empty, zero, or mismatched vectors are distance 1.
