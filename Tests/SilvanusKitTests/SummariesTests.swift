@@ -32,6 +32,20 @@ import Testing
         #expect(!Summaries.request(transcript: "x", speakers: Todos.Speakers(me: "Me", name: "Jordan Lee")).contains(sentence))
     }
 
+    @Test("With voices on the call side, the summary's fallback is Them, never the one invitee")
+    func fallbackIsThemWithVoices() {
+        let speakers = Todos.Speakers(me: "Me", name: "Jordan Lee", them: "Sam Rivera", unnamed: true)
+        let summary = Summaries.request(transcript: "x", speakers: speakers)
+        #expect(summary.contains("otherwise say \"Them\"."))
+        #expect(!summary.contains("otherwise say \"Sam Rivera\""))
+        let both = TodosAndSummary.request(transcript: "x", speakers: speakers)
+        #expect(both.contains("otherwise write \"Them\" as its owner."))
+        #expect(!both.contains("otherwise write \"Sam Rivera\""))
+        // No voices: the one invitee, as before.
+        let plain = Todos.Speakers(me: "Me", name: "Jordan Lee", them: "Sam Rivera")
+        #expect(Summaries.request(transcript: "x", speakers: plain).contains("otherwise say \"Sam Rivera\"."))
+    }
+
     @Test("An empty summary.md gets the new summary")
     func mergeIntoEmpty() {
         #expect(Summaries.merge(existing: "", written: "", generated: "## Overview\nNew.\n") == "## Overview\nNew.\n")

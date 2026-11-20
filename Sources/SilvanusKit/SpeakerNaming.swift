@@ -26,7 +26,7 @@ public struct NamingResult: Equatable, Sendable {
     public var names: [String: String]
     /// The input's voices with `naming` filled.
     public var info: [String: VoiceInfo]
-    /// Voice key to the name to teach the saved voices (only names the call app gave).
+    /// Voice key to the name to teach the saved voices (only names the call app gave a substantial voice).
     public var teach: [String: String]
 
     public init(names: [String: String] = [:], info: [String: VoiceInfo] = [:], teach: [String: String] = [:]) {
@@ -69,13 +69,16 @@ public enum SpeakerNaming {
         for key in keys {
             guard var info = input.info[key] else { continue }
             let mine = input.segments.filter { $0.key == key }
-            let tally = CallAppVote.tally(mine, samples: input.samples, myNames: input.myNames)
+            // Two real voices: someone else is there, so the roster of a two-person call says nothing
+            // about who is talking. Only real speaking marks count.
+            let tally = CallAppVote.tally(mine, samples: input.samples, myNames: input.myNames, roster: realVoices < 2)
             let match = input.embeddings[key].map { input.book.match($0, model: input.model) } ?? VoiceMatch()
 
             if let name = CallAppVote.winner(tally) {
                 info.naming = VoiceNaming(source: .callApp)
                 result.names[key] = name
-                result.teach[key] = name
+                // A scrap's voiceprint is too thin to learn from.
+                if isSubstantial(key, in: input.info) { result.teach[key] = name }
             } else if let name = match.name {
                 info.naming = VoiceNaming(source: .voice)
                 result.names[key] = name

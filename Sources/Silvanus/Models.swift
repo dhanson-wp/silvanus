@@ -866,7 +866,7 @@ extension AppModel {
     @discardableResult
     func renameSpeaker(meetingID id: String, key: String, name: String) -> Bool {
         let new = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !new.isEmpty, !recorder.isBusy(id), !findingSpeakers.contains(id),
+        guard !new.isEmpty, canRenameSpeakers(in: id),
               var meeting = library.meeting(id: id), var t = library.readTranscript(id: id),
               t.voices[key] != nil || t.lines.contains(where: { $0.speaker == key }) else { return false }
         let keys: [String] = meeting.info.speakers[key].map { old in
@@ -1006,10 +1006,18 @@ extension AppModel {
         }
     }
 
+    /// A meeting's speakers can be renamed when it isn't recording or transcribing and its
+    /// speakers aren't being found. Rename Speaker…, the transcript's labels, and the card's
+    /// Done are off otherwise, so a typed name is never dropped.
+    func canRenameSpeakers(in id: String) -> Bool {
+        !recorder.isBusy(id) && !findingSpeakers.contains(id)
+    }
+
     /// Meeting > Rename Speaker…: asks for a new name for the selected or playing block's voice.
     var canRenameSpeaker: Bool {
         guard let speaker = transcriptSpeaker else { return false }
         return speaker.meetingID == selection && canvasMode == .transcript && !settingsOpen
+            && canRenameSpeakers(in: speaker.meetingID)
     }
 
     func requestSpeakerRename() {

@@ -30,7 +30,8 @@ struct MeetingTranscript: View {
                                onSpeaker: { block in
                                    model.transcriptSpeaker = block.flatMap { speaker($0) }
                                },
-                               rename: { block in model.speakerRenameAsked = speaker(block) })
+                               rename: model.canRenameSpeakers(in: meeting.id)
+                                   ? { block in model.speakerRenameAsked = speaker(block) } : nil)
                     // A new meeting starts with nothing selected.
                     .id(meeting.id)
             } else {
@@ -53,7 +54,8 @@ struct MeetingTranscript: View {
                presenting: model.speakerRenameAsked) { speaker in
             TextField("Name", text: $newName)
             Button("Rename") { model.renameSpeaker(meetingID: speaker.meetingID, key: speaker.key, name: newName) }
-                .disabled(newName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(newName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                          || !model.canRenameSpeakers(in: speaker.meetingID))
             Button("Cancel", role: .cancel) {}
         } message: { speaker in
             Text("Every turn of \(speaker.label) in this meeting gets the new name.")

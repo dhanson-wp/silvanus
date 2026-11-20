@@ -273,7 +273,7 @@ final class Recorder {
     private func startCallAppReader(id: String, clock: CaptureClock) {
         callAppReader?.stop()
         callAppReader = nil
-        guard AppDefaults.readCallApp, callAppSource.trusted(), let library else { return }
+        guard !isQuickNote, AppDefaults.readCallApp, callAppSource.trusted(), let library else { return }
         let reader = CallAppReader(source: callAppSource, clock: clock, enabled: { AppDefaults.readCallApp }) { sample in
             do { try library.appendCallApp(sample, for: id) } catch { print("RECORDER couldn't log the call app for \(id): \(error)") }
         }

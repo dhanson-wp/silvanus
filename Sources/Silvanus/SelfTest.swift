@@ -1,5 +1,6 @@
 import AVFoundation
 import AppKit
+import FluidAudio
 import SilvanusKit
 import SwiftUI
 
@@ -1853,6 +1854,37 @@ enum SelfTest {
                                            split: fake, me: "Me")
         check("…and on, it runs", library.readMeetingVoices(id: offID) != nil && on.voices.count == 2)
 
+        // A meeting with no call-side words (a Quick Note, an in-person meeting): no split, no failure, no card.
+        let soloID = "selftest-speakers-solo"
+        let soloTrack = make(soloID, log: false)
+        let mineOnly = Transcript(lines: [TranscriptLine(side: .me, words: words(0, 20))], engine: "test")
+        try? library.saveTranscript(mineOnly, markdown: mineOnly.markdown(me: "Me") + "\n", for: soloID)
+        var soloSplits = 0
+        let counting = SpeakerPass.Split { _ in soloSplits += 1; return (segments, voices) }
+        let solo = await SpeakerPass.runIfOn(meetingID: soloID, library: library, transcript: mineOnly, systemTrack: soloTrack,
+                                             split: counting, me: "Me")
+        if let soloTrack {
+            _ = await SpeakerPass.run(meetingID: soloID, library: library, transcript: mineOnly, systemTrack: soloTrack,
+                                      split: counting, me: "Me")
+        }
+        model.reload()
+        check("a meeting with no call-side words skips the split",
+              soloSplits == 0 && solo.voices.isEmpty && solo.voiceError == nil && library.readMeetingVoices(id: soloID) == nil
+              && library.readTranscript(id: soloID)?.voiceError == nil && model.speakerNotice(for: soloID) == .hidden,
+              "\(soloSplits) splits, error \(library.readTranscript(id: soloID)?.voiceError ?? "none")")
+
+        // A call track the diarizer finds no speech on is no voices, not a failure.
+        let silentID = "selftest-speakers-silent"
+        let silentTrack = make(silentID, log: false)
+        let silentSplit = SpeakerPass.Split { _ in throw OfflineDiarizationError.noSpeechDetected }
+        let silent = await SpeakerPass.runIfOn(meetingID: silentID, library: library, transcript: transcript, systemTrack: silentTrack,
+                                               split: silentSplit, me: "Me")
+        model.reload()
+        check("a silent call track gets no voiceError and no card",
+              silent.voiceError == nil && silent.voices.isEmpty && library.readTranscript(id: silentID)?.voiceError == nil
+              && model.speakerNotice(for: silentID) == .hidden && library.meeting(id: silentID)?.info.speakersNeedNames == false,
+              "error \(silent.voiceError ?? "none"), \(silent.voices.count) voices")
+
         // Saved voices from an older voice model, rebuilt from the audio still on disk.
         let goneID = "selftest-speakers-gone"
         _ = make(goneID, audio: false)
@@ -1887,7 +1919,7 @@ enum SelfTest {
         check("rebuildStale drops a print with under half overlap",
               library.readVoiceBook().voices.isEmpty && unclear.rebuilt == 0 && unclear.removed == 1, "\(unclear)")
 
-        for m in [id, quietID, calendarID, offID, goneID] { try? library.moveToTrash(m) }
+        for m in [id, quietID, calendarID, offID, goneID, soloID, silentID] { try? library.moveToTrash(m) }
         try? FileManager.default.removeItem(at: library.root.appending(path: VoiceBook.file))
         model.reload()
     }
@@ -2012,6 +2044,25 @@ enum SelfTest {
         model.speakerSplit = fake
         await model.findSpeakers(id)?.value
         check("Retry clears it", !model.speakerNotice(for: id).isRetry && library.readTranscript(id: id)?.voiceError == nil)
+
+        // While Find Speakers runs, Rename Speaker… is off (the menu, the labels, the card's Done), so a typed name is never dropped.
+        let view = (model.selection, model.canvasMode, model.transcriptSpeaker)
+        model.selection = id
+        model.canvasMode = .transcript
+        model.transcriptSpeaker = TranscriptSpeaker(meetingID: id, key: "s1", label: "Sam Rivera")
+        model.speakerSplit = SpeakerPass.Split { _ in try? await Task.sleep(for: .milliseconds(500)); return (segments, voices) }
+        let renameBefore = model.canRenameSpeaker
+        let finding = model.findSpeakers(id)
+        let renameDuring = model.canRenameSpeaker
+        let cardDuring = model.canRenameSpeakers(in: id)
+        await finding?.value
+        check("Rename Speaker… is off while Find Speakers runs, and back after",
+              renameBefore && !renameDuring && model.canRenameSpeaker,
+              "before \(renameBefore), during \(renameDuring), after \(model.canRenameSpeaker)")
+        check("…and so are the card's Done and the transcript's labels",
+              !cardDuring && model.canRenameSpeakers(in: id), "during \(cardDuring)")
+        (model.selection, model.canvasMode, model.transcriptSpeaker) = view
+        model.speakerSplit = fake
 
         await checkRenameWhileWriting(model: model, transcript: transcript, fake: fake)
 
@@ -3108,6 +3159,17 @@ enum SelfTest {
         try? await Task.sleep(for: .milliseconds(1_200))
         check("…and stops reading when the recording stops", reads.count == readsAtStop,
               "\(reads.count - readsAtStop) reads after Stop")
+
+        // A Quick Note is never a call: no reader, even with the setting on and a call app open.
+        reads.count = 0
+        try? recorder.start(into: nil, quickNote: true)
+        let note = recorder.meetingID
+        try? await Task.sleep(for: .milliseconds(1_600))
+        recorder.stop()
+        await poll(timeout: 10) { recorder.phase == .idle }
+        check("a Quick Note never reads the call app",
+              note != nil && note.flatMap(logURL).map { !FileManager.default.fileExists(atPath: $0.path) } == true && reads.count == 0,
+              "\(reads.count) reads, note \(note ?? "none")")
 
         // The setting turned off mid-recording stops the reading at once, not at Stop.
         if let mid = meeting() {

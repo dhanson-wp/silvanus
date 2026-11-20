@@ -24,6 +24,13 @@ actor VoiceSplitter {
         try await OfflineDiarizerManager(config: .default).prepareModels()
     }
 
+    /// Whether a split failed only because the track has no speech (a silent call track):
+    /// that's no voices, not a failure.
+    static func isNoSpeech(_ error: any Error) -> Bool {
+        guard let error = error as? OfflineDiarizationError, case .noSpeechDetected = error else { return false }
+        return true
+    }
+
     /// FluidAudio's own 0.6 merged distinct people on real calls; 0.8 separated them.
     static let defaultThreshold = 0.8
 

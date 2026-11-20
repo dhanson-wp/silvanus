@@ -57,14 +57,15 @@ public enum CallAppVote {
     }
 
     /// Who the call side was at one reading, or nil when it can't be told: in a two-person call the
-    /// other person, otherwise the one non-me speaker.
-    public static func who(at s: CallAppSample, myNames: [String]) -> String? {
+    /// other person (only with `roster`), otherwise the one non-me speaker. Without `roster` only a
+    /// real speaking mark counts: with two real voices on the call side, the roster can't say which is talking.
+    public static func who(at s: CallAppSample, myNames: [String], roster: Bool = true) -> String? {
         guard s.ok else { return nil }
         var seen = Set<String>()
         let people = s.participants.filter { seen.insert(fold($0)).inserted }
         // A speaker tile can name someone before the roster refreshes; that's no evidence of a two-person call.
         let speakerOutsideRoster = s.speaking.contains { !isMe($0, s, myNames) && !seen.contains(fold($0)) }
-        if people.count == 2, !speakerOutsideRoster {
+        if roster, people.count == 2, !speakerOutsideRoster {
             let mine = people.filter { isMe($0, s, myNames) }
             if mine.count == 1, let other = people.first(where: { !isMe($0, s, myNames) }) { return other }
         }
@@ -76,12 +77,13 @@ public enum CallAppVote {
     }
 
     /// Seconds each name was shown over all of one voice's segments, each reading held for `CallAppLog.hold` at most.
+    /// `roster` as in `who(at:myNames:roster:)`.
     public static func tally(_ segments: [VoiceSegment], samples: [CallAppSample],
-                             myNames: [String]) -> [String: TimeInterval] {
+                             myNames: [String], roster: Bool = true) -> [String: TimeInterval] {
         let sorted = samples.sorted { $0.t < $1.t }
         var seconds: [String: TimeInterval] = [:]
         for (i, s) in sorted.enumerated() {
-            guard let name = who(at: s, myNames: myNames) else { continue }
+            guard let name = who(at: s, myNames: myNames, roster: roster) else { continue }
             let from = s.t
             let to = min(i + 1 < sorted.count ? sorted[i + 1].t : .infinity, s.t + CallAppLog.hold)
             for seg in segments {

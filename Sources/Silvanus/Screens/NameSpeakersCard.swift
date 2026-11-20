@@ -114,6 +114,7 @@ struct NameSpeakersCard: View {
                     .help("Hide this for this meeting. Speakers stay numbered until you name them.")
                 Button("Done", action: done)
                     .buttonStyle(KitButtonStyle())
+                    .disabled(!model.canRenameSpeakers(in: meetingID))
                     .help("Name the speakers you typed a name for")
             }
             .gridProbe("nameSpeakersTitle", area: "nameSpeakers")
@@ -206,6 +207,8 @@ struct NameSpeakersCard: View {
     }
 
     private func done() {
+        // Busy: keep what was typed for when it can be saved.
+        guard model.canRenameSpeakers(in: meetingID) else { return }
         stop()
         for row in rows { name(row, names[row.id] ?? "") }
         // Whatever is still unnamed stays numbered; the card goes away.

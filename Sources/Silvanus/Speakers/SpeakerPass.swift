@@ -15,22 +15,30 @@ enum SpeakerPass {
     }
 
     /// What `AfterCall.run` calls after the words: `run` when Tell Speakers Apart is on, a
-    /// split was given, and the call side was recorded; otherwise the transcript as it is.
+    /// split was given, and the call side was recorded and has words; otherwise the transcript as it is.
     static func runIfOn(meetingID: String, library: MeetingLibrary, transcript: Transcript, systemTrack: URL?,
                         split: Split?, me: String) async -> Transcript {
-        guard AppDefaults.tellSpeakersApart, let split, let systemTrack else { return transcript }
+        guard AppDefaults.tellSpeakersApart, let split, let systemTrack, hasCallWords(transcript) else { return transcript }
         return await run(meetingID: meetingID, library: library, transcript: transcript, systemTrack: systemTrack,
                          split: split, me: me)
     }
 
-    /// Splits `systemTrack` into voices and names them. Saves `<meeting>/voices.json`, the
+    /// Whether anyone on the call side said a word. A Quick Note or an in-person meeting
+    /// records a call track too, but there's no one in it to tell apart.
+    static func hasCallWords(_ t: Transcript) -> Bool {
+        t.lines.contains { $0.side == .them && !$0.words.isEmpty }
+    }
+
+    /// Splits `systemTrack` into voices and names them. With no call-side words there's
+    /// nothing to split: the transcript goes back to one call side, with no voices and no error. Saves `<meeting>/voices.json`, the
     /// names into `meeting.json` `speakers`, the people who joined into an empty `attendees`,
     /// and what the call app named into the saved voices when Remember Voices is on; then
     /// `transcript.json` and `transcript.md`. A name the user gave a voice (`.you` in the last
     /// transcript) moves to the new voice that is clearly the same one (`VoiceSplit.carry`), or
     /// becomes that voice's suggestion; every other voice name is worked out again. Never
     /// throws: a failed split gives the transcript with one call side and `voiceError` set, and
-    /// leaves the names, the last voices, and `voices.json` as they were, for the next try.
+    /// leaves the names, the last voices, and `voices.json` as they were, for the next try. A
+    /// call track the diarizer finds no speech on is no voices, not a failure.
     /// `meeting.json` also says whether a voice still needs a name (the sidebar's marker), and
     /// a new split shows the Name speakers card again (`speakersReviewed` off).
     /// `me` names the mic side when the meeting doesn't.
@@ -48,9 +56,20 @@ enum SpeakerPass {
         plain.voices = [:]
         plain.voiceError = nil
 
+        guard hasCallWords(transcript) else {
+            if var meeting = library.meeting(id: meetingID), meeting.info.speakersNeedNames {
+                meeting.info.speakersNeedNames = false
+                try? library.saveInfo(meeting)
+            }
+            if plain != transcript { save(plain, meetingID: meetingID, library: library, me: me) }
+            return plain
+        }
+
         let found: (segments: [VoiceSegment], voices: MeetingVoices)
         do {
             found = try await split.run(systemTrack)
+        } catch where VoiceSplitter.isNoSpeech(error) {
+            found = ([], MeetingVoices(model: VoiceSplitter.model, voices: [:]))
         } catch {
             plain.voices = prior
             plain.voiceError = error.localizedDescription

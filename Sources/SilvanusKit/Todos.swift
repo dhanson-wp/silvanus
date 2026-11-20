@@ -42,6 +42,13 @@ public enum Todos {
             self.unnamed = unnamed
         }
 
+        /// Who gets what the transcript doesn't make clear: `them` when the call side is one
+        /// unsplit side, but "Them" whenever it's split into voices. Then the one invitee may not
+        /// be who spoke, and a wrong owner is worse than "Them".
+        public var fallback: String {
+            others.isEmpty && !unnamed ? them : SpeakerNames.them
+        }
+
         /// Who is who, for the model. `reading` is what the user will read ("list", "summary").
         func intro(reading: String) -> [String] {
             var lines: [String] = []
@@ -93,7 +100,7 @@ public enum Todos {
         var intro = speakers.intro(reading: "list")
         intro.append("Write \"\(speakers.me)\" as the owner of \(speakers.name.isEmpty ? "the reader" : speakers.name)'s own to-dos. "
             + "Give a to-do to anyone else by name only when the transcript makes clear who will do it; "
-            + "otherwise write \"\(speakers.them)\" as its owner.")
+            + "otherwise write \"\(speakers.fallback)\" as its owner.")
         return body(intro: intro, transcript: transcript, notes: notes)
     }
 

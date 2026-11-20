@@ -83,6 +83,21 @@ import Testing
         #expect(!oneAndMore.contains("the other person"))
     }
 
+    @Test("With voices on the call side, an unclear to-do's owner is Them, never the one invitee")
+    func fallbackOwnerIsThemWithVoices() {
+        // Sam was the one invitee, but the call side is split into voices.
+        for speakers in [Todos.Speakers(me: "Me", name: "Jordan Lee", them: "Sam Rivera", unnamed: true),
+                         Todos.Speakers(me: "Me", name: "Jordan Lee", them: "Sam Rivera", others: ["Priya Shah"]),
+                         Todos.Speakers(me: "Me", name: "Jordan Lee", them: "Sam Rivera", others: ["Sam Rivera", "Priya Shah"])] {
+            let text = Todos.request(transcript: "x", speakers: speakers)
+            #expect(text.contains("otherwise write \"Them\" as its owner."))
+            #expect(!text.contains("otherwise write \"Sam Rivera\""))
+        }
+        // No voices: the one invitee is the call side, as before.
+        let plain = Todos.request(transcript: "x", speakers: Todos.Speakers(me: "Me", name: "Jordan Lee", them: "Sam Rivera"))
+        #expect(plain.contains("otherwise write \"Sam Rivera\" as its owner."))
+    }
+
     @Test("A first list, or one I never touched, is replaced by the new answer")
     func untouchedListIsReplaced() {
         let old = "- [ ] Sam: send the plan\n"

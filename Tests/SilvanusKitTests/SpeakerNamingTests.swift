@@ -108,6 +108,40 @@ import Testing
         #expect(r.info["s1"]?.naming.source == nil)
     }
 
+    /// One reading a second, from `from` to `to`, of a two-person roster (the user and Sam) with `speaking` marked.
+    func roster(from: Int, to: Int, speaking: [String] = []) -> [CallAppSample] {
+        (from..<to).map {
+            CallAppSample(t: Double($0), speaking: speaking, participants: ["Alex Kim", "Sam Rivera"], me: "Alex Kim")
+        }
+    }
+
+    @Test("A two-person roster with no speaking marks names neither of two real voices")
+    func rosterAloneNamesNoneOfTwoVoices() {
+        let r = SpeakerNaming.name(input(keys: ["s1", "s2"], talk: 30, samples: roster(from: 0, to: 140)))
+        #expect(r.names.isEmpty)
+        #expect(r.info.values.allSatisfy { $0.naming.source != .callApp })
+        #expect(r.teach.isEmpty)
+    }
+
+    @Test("With two real voices only real speaking marks name one, and only it is taught")
+    func rosterMarksNameOnlyTheMarkedVoice() {
+        let samples = roster(from: 0, to: 30, speaking: ["Sam Rivera"]) + roster(from: 100, to: 130)
+        let r = SpeakerNaming.name(input(keys: ["s1", "s2"], talk: 30, samples: samples))
+        #expect(r.names == ["s1": "Sam Rivera"])
+        #expect(r.info["s1"]?.naming.source == .callApp)
+        #expect(r.info["s2"]?.naming.source == nil)
+        #expect(r.teach == ["s1": "Sam Rivera"])
+    }
+
+    @Test("A voice too small to be substantial is never taught")
+    func scrapIsNeverTaught() {
+        var base = talks(["s1": 398, "s2": 9])
+        base.samples = marks("Priya Shah", from: 1000, to: 1009)
+        let r = SpeakerNaming.name(base)
+        #expect(r.names["s2"] == "Priya Shah")
+        #expect(r.teach["s2"] == nil)
+    }
+
     @Test("Without readings the one other invitee names the voice")
     func onlyOtherFallsBackToInvite() {
         let r = SpeakerNaming.name(input(invitees: ["Alex Kim", "Sam Rivera"]))

@@ -25,7 +25,7 @@ public enum Summaries {
     /// The request: who is who, the user's own notes when there are any, and the transcript.
     public static func request(transcript: String, notes: String = "", speakers: Todos.Speakers = Todos.Speakers()) -> String {
         var intro = speakers.intro(reading: "summary")
-        intro.append("Name someone only when the transcript makes clear who it was; otherwise say \"\(speakers.them)\".")
+        intro.append("Name someone only when the transcript makes clear who it was; otherwise say \"\(speakers.fallback)\".")
         return Todos.body(intro: intro, transcript: transcript, notes: notes)
     }
 
@@ -93,7 +93,7 @@ public enum TodosAndSummary {
         var intro = speakers.intro(reading: "page")
         intro.append("Write \"\(speakers.me)\" as the owner of \(speakers.name.isEmpty ? "the reader" : speakers.name)'s own to-dos. "
             + "Give a to-do to anyone else by name only when the transcript makes clear who will do it; "
-            + "otherwise write \"\(speakers.them)\" as its owner.")
+            + "otherwise write \"\(speakers.fallback)\" as its owner.")
         return Todos.body(intro: intro, transcript: transcript, notes: notes)
     }
 
