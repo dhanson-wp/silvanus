@@ -8,7 +8,9 @@ import SilvanusKit
 /// after-call pass's speakers step (`SpeakerPass.run`) on its transcript: splits the call
 /// side into voices (loading the diarizer model, downloading it the first time), names each
 /// one, and saves `voices.json`, `meeting.json`, and the transcript. It prints one line per
-/// voice: `s1  42.0s  Sam Rivera  (callApp)`. The meeting needs a transcript (APP_TRANSCRIBE).
+/// voice: `s1  42.0s  Sam Rivera  (callApp)`, then each saved person's cosine distance from it
+/// (their closest print from another meeting, as `VoiceSimilarity` compares them), nearest
+/// first: what the saved-voice threshold is tuned on. The meeting needs a transcript (APP_TRANSCRIBE).
 /// An existing `audio/system.caf` is reused as is, not stitched again.
 /// APP_SPEAKERS_THRESHOLD (Double), APP_SPEAKERS_MIN, APP_SPEAKERS_MAX, and APP_SPEAKERS_COUNT
 /// (Int) try other clustering settings (see `VoiceSplitter.Clustering`; the default is 0.8,
@@ -66,6 +68,8 @@ enum SpeakersCommand {
             let split = SpeakerPass.Split(run: { url in
                 try await VoiceSplitter.shared.split(url, clustering: custom ? clustering : nil)
             })
+            // Read before the pass teaches this meeting's voices, which would match themselves.
+            let book = library.readVoiceBook()
             let t = await SpeakerPass.run(meetingID: id, library: library, transcript: transcript, systemTrack: system,
                                           split: split, me: AppDefaults.meName)
             if let error = t.voiceError {
@@ -73,12 +77,22 @@ enum SpeakersCommand {
                 return 1
             }
             let speakers = library.meeting(id: id)?.info.speakers ?? [:]
+            let found = library.readMeetingVoices(id: id)
+            func distances(_ key: String) -> String {
+                guard let found, let embedding = found.voices[key]?.embedding else { return "" }
+                let near = book.voices.compactMap { saved -> (String, Float)? in
+                    let ds = saved.prints.filter { $0.model == found.model && $0.meetingID != id }
+                        .map { VoiceSimilarity.cosineDistance(embedding, $0.embedding) }
+                    return ds.min().map { (saved.name, $0) }
+                }.sorted { $0.1 < $1.1 }
+                return near.isEmpty ? "" : "  saved: " + near.map { String(format: "%@ %.3f", $0.0, max(0, $0.1)) }.joined(separator: ", ")
+            }
             print("SPEAKERS \(t.voices.count) voices in \(Int(Date().timeIntervalSince(started))) s, settings: \(custom ? settings.joined(separator: ", ") : "default")")
             for key in t.voices.keys.sorted(by: { (VoiceNames.ordinal($0) ?? 0) < (VoiceNames.ordinal($1) ?? 0) }) {
                 guard let voice = t.voices[key] else { continue }
                 let name = speakers[key] ?? "Speaker \(VoiceNames.ordinal(key) ?? 1)"
                 let source = voice.naming.source?.rawValue ?? voice.naming.suggestion.map { "suggested: \($0)" } ?? "unnamed"
-                print(String(format: "%@  %.1fs  %@  (%@)", key, voice.talk, name, source))
+                print(String(format: "%@  %.1fs  %@  (%@)", key, voice.talk, name, source) + distances(key))
             }
             return t.voices.isEmpty ? 1 : 0
         } catch {

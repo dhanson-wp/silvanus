@@ -237,11 +237,12 @@ As the user, the transcript shows Speaker 1, Speaker 2, and so on for the other 
 Screens: meeting-transcript
 Depends: S-005, engine spike
 Acceptance:
-- [unit] Diarization runs in windows, so a 2-hour call doesn't run out of memory.
+- [manual] A 2-hour call is split without running out of memory: a 2-hour test file took 78 s at 1.2 GB peak (`APP_SPEAKERS` under `/usr/bin/time -l`), so it's split in one piece, not windows (FluidAudio reads the file from disk). Real calls took about 30 s for 52 minutes and 46 s for 85.
+- [self] Two voices taking turns on spoken audio are told apart, named from the call app, and recognized from saved voices in a later meeting (`APP_SELFTEST_AUDIO=1`).
 - [snap] Each voice has its own color dot in the transcript.
 - [self] If speakers can't be separated, the meeting says so ("Speakers couldn't be told apart") and offers Retry, never a silent fallback.
 - [self] Meeting > Find Speakers (⌥⌘S) splits an older meeting's call audio again, keeping the names I gave.
-Status: in progress
+Status: done
 Note: each meeting's voices (embeddings and where each voice spoke) are in its own `voices.json`; the transcript keeps a voice key per line. Tell Speakers Apart in Settings > Speakers turns the split off.
 
 ### S-017 Name the speakers after a call

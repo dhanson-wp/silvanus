@@ -126,7 +126,7 @@ import Testing
 
     @Test("An unclear match leaves the voice unnamed with a suggestion")
     func unnamedKeepsSuggestion() {
-        let r = SpeakerNaming.name(input(book: book([("Sam Rivera", 0.7)])))
+        let r = SpeakerNaming.name(input(book: book([("Sam Rivera", VoiceSimilarity.threshold + VoiceSimilarity.margin / 2)])))
         #expect(r.names.isEmpty)
         #expect(r.info["s1"]?.naming.suggestion == "Sam Rivera")
         #expect(r.info["s1"]?.naming.source == nil)

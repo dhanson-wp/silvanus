@@ -42,15 +42,18 @@ import Testing
         #expect(b.voices[0].meetings == 1)
     }
 
+    // Distances relative to the tuned numbers (docs/FIXLOG.md), so retuning keeps these meaningful.
+    let t = VoiceSimilarity.threshold, margin = VoiceSimilarity.margin
+
     @Test("A clear match gives a name")
     func clearMatchNames() {
-        let b = book([("Sam Rivera", 0.2), ("Priya Shah", 0.6)])
+        let b = book([("Sam Rivera", t / 2), ("Priya Shah", t + 2 * margin)])
         #expect(b.match(query, model: "m") == VoiceMatch(name: "Sam Rivera", suggestion: nil))
     }
 
     @Test("Two close people give only a suggestion")
     func ambiguousMatchIsOnlyASuggestion() {
-        let b = book([("Sam Rivera", 0.30), ("Priya Shah", 0.35)])
+        let b = book([("Sam Rivera", t / 2), ("Priya Shah", t / 2 + margin / 2)])
         let m = b.match(query, model: "m")
         #expect(m.name == nil)
         #expect(m.suggestion == "Sam Rivera")
@@ -58,8 +61,19 @@ import Testing
 
     @Test("A far voice gives nothing; a middling one gives a suggestion")
     func suggestionRange() {
-        #expect(book([("Sam Rivera", 0.8)]).match(query, model: "m") == VoiceMatch(name: nil, suggestion: nil))
-        #expect(book([("Sam Rivera", 0.7)]).match(query, model: "m") == VoiceMatch(name: nil, suggestion: "Sam Rivera"))
+        #expect(book([("Sam Rivera", t + margin * 1.5)]).match(query, model: "m") == VoiceMatch(name: nil, suggestion: nil))
+        #expect(book([("Sam Rivera", t + margin / 2)]).match(query, model: "m") == VoiceMatch(name: nil, suggestion: "Sam Rivera"))
+    }
+
+    @Test("Tuned on spoken audio: the same voice across meetings names, two different voices don't even suggest")
+    func tunedOnSpokenAudio() {
+        // The audio self-test's measurements: the same voice 0.03 apart across meetings, two
+        // different voices 0.54 or more apart.
+        #expect(book([("Sam Rivera", 0.03)]).match(query, model: "m") == VoiceMatch(name: "Sam Rivera", suggestion: nil))
+        #expect(book([("Sam Rivera", 0.54)]).match(query, model: "m") == VoiceMatch(name: nil, suggestion: nil))
+        // Never looser than the splitter: two voices it keeps apart in one call (more than
+        // 1 - VoiceSplitter.defaultThreshold, 0.2) are never named as one person across calls.
+        #expect(t <= 0.2)
     }
 
     @Test("A print from another model never matches")

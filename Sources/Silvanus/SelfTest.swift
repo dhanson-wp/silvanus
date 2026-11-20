@@ -156,6 +156,7 @@ enum SelfTest {
             if ProcessInfo.processInfo.environment["APP_SELFTEST_AUDIO"] == "1" {
                 await checkAfterCall(model: model)
                 await checkRecordedSpeech(model: model)
+                await checkSpokenSpeakers(model: model)
             }
 
             print(failures == 0 ? "SELFTEST PASS \(count) checks" : "SELFTEST FAIL \(failures) of \(count) checks")
@@ -3405,6 +3406,185 @@ enum SelfTest {
               me.contains("revised plan") && them.contains("checklist"), "phase \(recorder.phase), me \(me), them \(them)")
         try? model.library.moveToTrash(id)
         model.selection = nil
+        model.reload()
+    }
+
+    /// Speakers on spoken audio (S-016, S-019): two `say` voices take turns on the call track
+    /// for about 90 s, through the real after-call pass and the real voice split (the diarizer,
+    /// downloaded the first time). A fixture `call-app.jsonl` marks Sam Rivera and Priya Shah
+    /// over their turns, so both are named from the call app and their voices are saved. A
+    /// second meeting with the same voices saying other things, the other one first, and no
+    /// call-app log is then named from the saved voices. Prints the cosine distances between
+    /// the voices, what `VoiceSimilarity.threshold` and `margin` are set from (docs/FIXLOG.md).
+    /// APP_SELFTEST_AUDIO=1 only.
+    private static func checkSpokenSpeakers(model: AppModel) async {
+        let started = Date()
+        let library = model.library
+        // Samantha (US English, a woman's voice) and Daniel (UK English, a man's voice): the
+        // diarizer's old 0.6 merged them into one voice; at VoiceSplitter.defaultThreshold they're two.
+        let sam = "Sam Rivera", priya = "Priya Shah"
+        let says = [sam: "Samantha", priya: "Daniel"]
+        let saved = (AppDefaults.tellSpeakersApart, AppDefaults.rememberVoices)
+        defer { (AppDefaults.tellSpeakersApart, AppDefaults.rememberVoices) = saved }
+        AppDefaults.tellSpeakersApart = true
+        AppDefaults.rememberVoices = true
+        let book = library.root.appending(path: VoiceBook.file)
+        try? FileManager.default.removeItem(at: book)
+        let scratch = Store.root.appending(path: "say-speakers")
+        try? FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: scratch) }
+
+        /// One meeting whose call track is `turns`, spoken one after another with a second
+        /// between; with `log`, a call-app reading every half second names who's talking.
+        /// Returns who spoke when, and which of the meeting's voices is whose (most overlap).
+        func meeting(_ id: String, title: String, turns: [(name: String, text: String)],
+                     log: Bool) async -> (keys: [String: String], transcript: Transcript?)? {
+            var clips: [(TimeInterval, AVAudioPCMBuffer)] = []
+            var spans: [String: [[TimeInterval]]] = [:]
+            var at: TimeInterval = 0.5
+            for (n, turn) in turns.enumerated() {
+                let url = scratch.appending(path: "\(id)-\(n).caf")
+                let say = Process()
+                say.executableURL = URL(fileURLWithPath: "/usr/bin/say")
+                say.arguments = ["-v", says[turn.name] ?? "Samantha", "-o", url.path, "--data-format=LEF32@16000", turn.text]
+                try? say.run()
+                say.waitUntilExit()
+                guard let clip = readMono(url) else { return nil }
+                let seconds = Double(clip.frameLength) / TrackFormat.sampleRate
+                clips.append((at, clip))
+                spans[turn.name, default: []].append([at, at + seconds])
+                at += seconds + 1
+            }
+            let m = Meeting(info: MeetingInfo(id: id, title: title, start: Date(timeIntervalSince1970: 1_793_975_400)))
+            guard let folder = try? library.save(m) else { return nil }
+            let dir = folder.appending(path: MeetingFolder.audio)
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let system = SegmentWriter(directory: dir, name: "system", recordingStart: .now)
+            write(timeline(clips), to: system)
+            try? Tracks(mic: nil, system: Tracks.Track(startOffset: 0, seconds: Double(system.framesWritten) / TrackFormat.sampleRate))
+                .save(in: dir)
+            print(String(format: "SPEAKERS %@: %.0f s of call audio, %@", id, at,
+                         spans.map { "\($0.key) \(String(format: "%.0f", $0.value.reduce(0) { $0 + $1[1] - $1[0] })) s" }
+                             .sorted().joined(separator: ", ")))
+            if log {
+                for half in 0..<Int(at * 2) {
+                    let t = Double(half) / 2
+                    let talking = spans.filter { $0.value.contains { $0[0] <= t && t < $0[1] } }.map(\.key)
+                    try? library.appendCallApp(CallAppSample(t: t, app: "Zoom", speaking: talking,
+                                                             participants: ["You", sam, priya], me: "You"), for: id)
+                }
+            }
+            let transcript: Transcript
+            do {
+                transcript = try await AfterCall.run(meetingID: id, library: library, transcriber: .shared,
+                                                     me: AppDefaults.meName, split: .live)
+            } catch {
+                check("the after-call pass runs on \(id)", false, error.localizedDescription)
+                return nil
+            }
+            // Each voice is whoever it overlaps most.
+            var keys: [String: String] = [:]
+            for (key, voice) in library.readMeetingVoices(id: id)?.voices ?? [:] {
+                func overlap(_ name: String) -> TimeInterval {
+                    voice.segments.reduce(0) { sum, s in
+                        sum + (spans[name] ?? []).reduce(0) { $0 + max(0, min(s[1], $1[1]) - max(s[0], $1[0])) }
+                    }
+                }
+                keys[key] = overlap(sam) >= overlap(priya) ? sam : priya
+            }
+            return (keys, transcript)
+        }
+
+        let first = "selftest-spoken-speakers", second = "selftest-spoken-speakers-again"
+        guard let one = await meeting(first, title: "Acme kickoff", turns: [
+            (sam, "Thanks for joining the kickoff, everyone. I want to walk through the launch plan, the budget for the "
+                + "spring campaign, and who owns each part of the work before we leave today. It should take about half an hour."),
+            (priya, "Sounds good. Before we start, I spoke with the design team yesterday and they need the final copy "
+                + "for the landing page by the end of next week, or the review slips again. They asked twice already, so this one matters."),
+            (sam, "That works for me. I can have a draft of the copy ready by Wednesday, and Jordan can look it over "
+                + "on Thursday morning, so the designers get it a day early. That leaves Friday for any last changes."),
+            (priya, "Great. The other thing is the budget. We spent more than planned on the trade show, so we have "
+                + "less room for paid ads this quarter than we hoped for in March. I would rather cut ads than cut the launch event."),
+            (sam, "Understood. Let's move some of the ad money to email instead, since it did well last time, and "
+                + "check the numbers again at the end of the month before we commit. Does that sound fair to you?"),
+            (priya, "Agreed. I'll write up the new budget, share it with the team on Monday, and set up a short call "
+                + "with finance so nobody is surprised when the invoices come in. I think that covers everything for today."),
+            (sam, "It does. Thanks for keeping us on track, Priya. I'll send the notes from this call around in an hour, "
+                + "with the owners and the dates next to each item, so we all work from the same list."),
+        ], log: true), let t1 = one.transcript else {
+            check("say makes the speakers' speech", false)
+            return
+        }
+        let voices1 = library.readMeetingVoices(id: first)?.voices ?? [:]
+        let substantial1 = t1.voices.keys.filter { SpeakerNaming.isSubstantial($0, in: t1.voices) }
+        print("SPEAKERS \(first) voices: " + t1.voices.keys.sorted().map {
+            String(format: "%@ %.1f s %@", $0, t1.voices[$0]?.talk ?? 0, one.keys[$0] ?? "?")
+        }.joined(separator: ", "))
+        check("two voices are found in the call track",
+              substantial1.count == 2 && Set(substantial1.compactMap { one.keys[$0] }) == [sam, priya],
+              "\(t1.voices.mapValues(\.talk)) \(one.keys)")
+        let names1 = library.meeting(id: first)?.info.speakers ?? [:]
+        check("both are named from the call app",
+              substantial1.allSatisfy { names1[$0] == one.keys[$0] && t1.voices[$0]?.naming.source == .callApp }
+                  && Set(substantial1.compactMap { names1[$0] }) == [sam, priya],
+              "\(names1) \(t1.voices.mapValues { $0.naming })")
+        check("…and their voices are saved", Set(library.readVoiceBook().voices.map(\.name)) == [sam, priya],
+              library.readVoiceBook().voices.map(\.name).joined(separator: ", "))
+
+        guard let two = await meeting(second, title: "Acme follow-up", turns: [
+            (priya, "Hi again. I sent the new budget around on Monday, and finance signed off on it this morning, "
+                + "so the email campaign can start as soon as the copy is approved. That was faster than I expected, honestly."),
+            (sam, "Nice work. The copy went to the designers on Thursday as planned, and they sent back two versions "
+                + "of the landing page. I like the second one better, with the larger photo. It reads more clearly."),
+            (priya, "Me too. The first one feels busy on a phone. Can we ask them to tighten the headline a little "
+                + "and move the sign up button above the fold before it goes live? I can send them a note with both changes."),
+            (sam, "Yes, I'll ask them today. Let's aim to launch the page a week from Tuesday, and send the first "
+                + "email the same afternoon so the two line up. People who open the email should land on the new page."),
+            (priya, "Perfect. I'll put both dates on the shared calendar and remind everyone on Friday. If anything "
+                + "slips, let me know early so I can warn the sales team. They have customers waiting for this one."),
+            (sam, "Will do. Thanks, everyone, this was a quick one. Let's meet again after the launch to look at how "
+                + "the page and the first email did. Have a good rest of your week."),
+            (priya, "Sounds good to me. I'll book thirty minutes for the Thursday after the launch, and bring the numbers "
+                + "from the first few days so we can decide what to change in the second email."),
+        ], log: false), let t2 = two.transcript else {
+            check("say makes the second meeting's speech", false)
+            return
+        }
+        let voices2 = library.readMeetingVoices(id: second)?.voices ?? [:]
+        let substantial2 = t2.voices.keys.filter { SpeakerNaming.isSubstantial($0, in: t2.voices) }
+        let names2 = library.meeting(id: second)?.info.speakers ?? [:]
+        print("SPEAKERS \(second) voices: " + t2.voices.keys.sorted().map {
+            String(format: "%@ %.1f s %@ named %@", $0, t2.voices[$0]?.talk ?? 0, two.keys[$0] ?? "?", names2[$0] ?? "-")
+        }.joined(separator: ", "))
+        check("a second meeting with the same voices and no call-app log is named from saved voices",
+              substantial2.count == 2
+                  && substantial2.allSatisfy { names2[$0] == two.keys[$0] && t2.voices[$0]?.naming.source == .voice }
+                  && Set(substantial2.compactMap { names2[$0] }) == [sam, priya],
+              "\(names2) \(t2.voices.mapValues { $0.naming })")
+
+        // The distances the saved-voice threshold is set from: each person's voice in the two
+        // meetings, and the two people's voices.
+        func embedding(_ voices: [String: MeetingVoice], _ keys: [String: String], _ name: String) -> [Float]? {
+            keys.filter { $0.value == name }.compactMap { voices[$0.key] }
+                .max { $0.segments.reduce(0) { $0 + $1[1] - $1[0] } < $1.segments.reduce(0) { $0 + $1[1] - $1[0] } }?.embedding
+        }
+        if let s1 = embedding(voices1, one.keys, sam), let p1 = embedding(voices1, one.keys, priya),
+           let s2 = embedding(voices2, two.keys, sam), let p2 = embedding(voices2, two.keys, priya) {
+            let d = VoiceSimilarity.cosineDistance
+            let same = [d(s1, s2), d(p1, p2)], different = [d(s1, p2), d(p1, s2), d(s1, p1), d(s2, p2)]
+            func list(_ xs: [Float]) -> String { xs.map { String(format: "%.3f", $0) }.joined(separator: ", ") }
+            print("SPEAKERS distance same voice across meetings: \(list(same)); different voices: \(list(different)); "
+                  + "threshold \(VoiceSimilarity.threshold), margin \(VoiceSimilarity.margin)")
+            check("the same voice is within the saved-voice threshold, and different voices beyond it and the margin",
+                  same.allSatisfy { $0 <= VoiceSimilarity.threshold }
+                      && different.allSatisfy { $0 > VoiceSimilarity.threshold + VoiceSimilarity.margin },
+                  "same \(list(same)), different \(list(different))")
+        } else {
+            check("each person has a voice in both meetings", false, "\(one.keys) \(two.keys)")
+        }
+        print("SPEAKERS took \(String(format: "%.1f", Date().timeIntervalSince(started))) s")
+        for id in [first, second] { try? library.moveToTrash(id) }
+        try? FileManager.default.removeItem(at: book)
         model.reload()
     }
 
